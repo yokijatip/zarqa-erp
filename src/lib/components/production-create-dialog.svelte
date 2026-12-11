@@ -281,12 +281,12 @@
       const yard = parseFloat(k.jumlah_dipakai) || 0;
       const rasio = parseFloat(k.yard_per_pcs) || 0;
       if (yard > 0 && rasio > 0) {
-        const pcs = Math.floor(yard / rasio);
+        const pcs = Math.floor(yard / rasio + 1e-9);
         acc.push({
           index: i,
           nama: k.nama_kain || `Kain #${i + 1}`,
           pcs,
-          sisa: yard - pcs * rasio,
+          sisa: Math.max(0, yard - pcs * rasio),
         });
       }
       return acc;
@@ -647,7 +647,7 @@
     {/snippet}
   </Dialog.Trigger>
 
-  <Dialog.Content class="flex max-h-[90vh] max-w-md flex-col gap-0 p-0">
+  <Dialog.Content class="flex max-h-[90vh] overflow-hidden max-w-md flex-col gap-0 p-0">
     <Dialog.Header class="shrink-0 px-6 pt-6 pb-2">
       <Dialog.Title>{buttonLabel}</Dialog.Title>
       <Dialog.Description>

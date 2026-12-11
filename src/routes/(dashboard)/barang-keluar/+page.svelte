@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import {
@@ -9,7 +10,7 @@
     prosesPendingBarangKeluar,
   } from "$lib/firebase/barang-jadi";
   import type { FirestoreCursor } from "$lib/firebase/pagination";
-  import { barangJadiCache, modelBajuCache, modelHijabCache, stokHijabCache } from "$lib/stores/data-cache.svelte";
+  import { barangJadiCache, modelBajuCache, modelHijabCache, stokHijabCache, invalidateStokKeluar } from "$lib/stores/data-cache.svelte";
   import { currentUser, userRole } from "$lib/stores/auth.store";
   import { getKanalPenjualan } from "$lib/firebase/penjualan";
   import {
@@ -107,7 +108,7 @@
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
-    barangJadiCache.invalidate();
+    invalidateStokKeluar();
     stokHijabCache.invalidate();
     await load(true);
     detailTarget = riwayat.find((item) => item.id === detailTarget?.id) ?? detailTarget;
@@ -124,7 +125,7 @@
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
-    barangJadiCache.invalidate();
+    invalidateStokKeluar();
     stokHijabCache.invalidate();
     await load(true);
     detailTarget = result.deleted
@@ -152,7 +153,7 @@
         uid: $currentUser.uid,
         nama: $currentUser.name || $currentUser.email || $currentUser.uid,
       });
-      barangJadiCache.invalidate();
+      invalidateStokKeluar();
       stokHijabCache.invalidate();
       await load(true);
       batalOpen = false;
@@ -398,26 +399,11 @@
       const pageWidth = doc.internal.pageSize.getWidth();
       const marginX = 14;
 
-      // ── Header ────────────────────────────────────────────────
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(14);
-      doc.setTextColor(20, 20, 20);
-      doc.text("Zarqa — Rekap Pengiriman Barang Keluar", marginX, 18);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(90, 90, 90);
-      doc.text("Moeslim Fashion", marginX, 24);
-      doc.text(`Periode: ${rekapPeriodLabel}`, marginX, 30);
-      doc.text(
-        `Dicetak: ${new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}`,
-        pageWidth - marginX,
-        30,
-        { align: "right" },
-      );
-
-      doc.setDrawColor(230, 230, 230);
-      doc.line(marginX, 34, pageWidth - marginX, 34);
+      // ── Kop ───────────────────────────────────────────────────
+      const kopY = kopDokumen(doc, {
+        judul: "Rekap Pengiriman Barang Keluar",
+        keterangan: [`Periode ${rekapPeriodLabel}`],
+      });
 
       // ── Ringkasan singkat ────────────────────────────────────
       doc.setFont("helvetica", "bold");
@@ -443,14 +429,30 @@
             .reduce((s, item) => s + itemNilaiProduksi(item), 0),
         0,
       );
-      doc.text(`Total Pengiriman: ${totalPengiriman}`, marginX, 41);
-      doc.text(`Total Pcs Keluar: ${totalPcsKeluar}`, marginX + 70, 41);
-      if (totalPendingPdf > 0) {
-        doc.text(`Total Pcs Pending: ${totalPendingPdf}`, marginX + 135, 41);
-      }
-      doc.text(`Total Jual: ${formatRupiah(totalNilaiJualPdf)}`, marginX, 46);
-      doc.text(`Total Produksi: ${formatRupiah(totalNilaiProduksiPdf)}`, marginX + 70, 46);
-      doc.text(`Laba Kotor: ${formatRupiah(totalNilaiJualPdf - totalNilaiProduksiPdf)}`, marginX + 135, 46);
+      // Kartu ringkasan: 3 kolom x 2 baris
+      const kartu: Array<[string, string]> = [
+        ["Total pengiriman", String(totalPengiriman)],
+        ["Total pcs keluar", Number(totalPcsKeluar).toLocaleString("id-ID")],
+        ["Pcs pending", totalPendingPdf.toLocaleString("id-ID")],
+        ["Total jual", rupiahPdf(totalNilaiJualPdf)],
+        ["Total produksi", rupiahPdf(totalNilaiProduksiPdf)],
+        ["Laba kotor", rupiahPdf(totalNilaiJualPdf - totalNilaiProduksiPdf)],
+      ];
+      const lebarKartu = (pageWidth - MARGIN_X * 2 - 8) / 3;
+      kartu.forEach(([label, nilai], i) => {
+        const x = MARGIN_X + (i % 3) * (lebarKartu + 4);
+        const y0 = kopY + Math.floor(i / 3) * 19;
+        doc.setFillColor(...PDF_WARNA.indigoSoft);
+        doc.roundedRect(x, y0, lebarKartu, 16, 1.5, 1.5, "F");
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(...PDF_WARNA.soft);
+        doc.text(label, x + 3, y0 + 6);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11);
+        doc.setTextColor(...PDF_WARNA.indigo);
+        doc.text(nilai, x + 3, y0 + 12.5);
+      });
 
       // ── Tabel rekap per tujuan ───────────────────────────────
       const totalPcsSemua = rekapPerTujuan.reduce((s, r) => s + r.totalPcs, 0);
@@ -464,7 +466,7 @@
       ]);
 
       autoTable(doc, {
-          startY: 52,
+          startY: kopY + 45,
         head: [
           [
             "Tujuan Pengiriman",
@@ -488,17 +490,17 @@
           font: "helvetica",
           fontSize: 9,
           cellPadding: 3,
-          lineColor: [230, 230, 230],
+          lineColor: PDF_WARNA.garis,
           lineWidth: 0.1,
         },
         headStyles: {
-          fillColor: [17, 24, 39],
+          fillColor: PDF_WARNA.indigo,
           textColor: [255, 255, 255],
           fontStyle: "bold",
           halign: "left",
         },
         footStyles: {
-          fillColor: [243, 244, 246],
+          fillColor: PDF_WARNA.indigoSoft,
           textColor: [17, 24, 39],
           fontStyle: "bold",
         },
@@ -508,7 +510,7 @@
           2: { halign: "center" },
           3: { halign: "center" },
         },
-        alternateRowStyles: { fillColor: [250, 250, 250] },
+        alternateRowStyles: { fillColor: PDF_WARNA.baris },
       });
 
       // ── Detail riwayat pengiriman (jika ada) ─────────────────
@@ -558,11 +560,11 @@
             font: "helvetica",
             fontSize: 7,
             cellPadding: 2.5,
-            lineColor: [230, 230, 230],
+            lineColor: PDF_WARNA.garis,
             lineWidth: 0.1,
           },
           headStyles: {
-            fillColor: [17, 24, 39],
+            fillColor: PDF_WARNA.indigo,
             textColor: [255, 255, 255],
             fontStyle: "bold",
             halign: "left",
@@ -576,25 +578,11 @@
             11: { halign: "right" },
             12: { halign: "right" },
           },
-          alternateRowStyles: { fillColor: [250, 250, 250] },
+          alternateRowStyles: { fillColor: PDF_WARNA.baris },
         });
       }
 
-      // ── Footer halaman ───────────────────────────────────────
-      const pageCount = doc.getNumberOfPages();
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        const h = doc.internal.pageSize.getHeight();
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.text(
-          `Halaman ${i} dari ${pageCount} — Zarqa ERP`,
-          pageWidth / 2,
-          h - 8,
-          { align: "center" },
-        );
-      }
+      footerHalaman(doc);
 
       const tanggal = new Date().toISOString().slice(0, 10);
       doc.save(`rekap-barang-keluar-${tanggal}.pdf`);
@@ -1085,7 +1073,7 @@
           $currentUser.uid,
         );
       }
-      barangJadiCache.invalidate();
+      invalidateStokKeluar();
       stokHijabCache.invalidate();
       await load(true);
       importOpen = false;
@@ -1587,7 +1575,7 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    <div class="max-h-[62vh] space-y-4 overflow-y-auto px-1 pb-1">
+    <div class="space-y-4 px-1 pb-1">
       <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2">
         <p class="text-sm font-medium text-blue-900">{importFileName}</p>
         <p class="mt-0.5 text-xs text-blue-700">
@@ -1698,7 +1686,7 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    <div class="max-h-[68vh] space-y-5 overflow-y-auto px-1 pb-1">
+    <div class="space-y-5 px-1 pb-1">
       <!-- Tujuan -->
       <div>
         <label

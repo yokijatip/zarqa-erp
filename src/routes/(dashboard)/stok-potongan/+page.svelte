@@ -76,10 +76,15 @@
     return [...map.values()].sort((a, b) => a.nama_model.localeCompare(b.nama_model, 'id'));
   });
 
+  // Potongan yang stoknya habis disembunyikan dulu supaya daftar tidak penuh baris kosong.
+  let tampilHabis = $state(false);
+  let groupHabis = $derived(groupedList.filter((g) => g.totalTersedia <= 0).length);
+
   let filteredGroups = $derived.by(() => {
-    if (!searchQuery.trim()) return groupedList;
+    const base = tampilHabis ? groupedList : groupedList.filter((g) => g.totalTersedia > 0);
+    if (!searchQuery.trim()) return base;
     const q = searchQuery.toLowerCase().trim();
-    return groupedList.filter((g) => g.nama_model.toLowerCase().includes(q));
+    return base.filter((g) => g.nama_model.toLowerCase().includes(q));
   });
 
   // ── Stats ─────────────────────────────────────────────────────────
@@ -257,14 +262,14 @@
     {/each}
   {:else}
     <StatCard title="Jenis Tersedia" value={totalJenis} icon={ScissorsIcon} footerSubtext="stok potongan dengan stok > 0" />
-    <StatCard title="Total PCS Tersedia" value={totalPcs} icon={PackageIcon} footerSubtext="pcs potongan siap pakai" class="border-blue-100 bg-blue-50" valueClass="text-blue-700" />
-    <StatCard title="Stok Habis" value={stokHabis} icon={PackageXIcon} footerSubtext="stok potongan dengan stok 0" class="border-red-100 bg-red-50" valueClass="text-red-700" />
+    <StatCard title="Total PCS Tersedia" value={totalPcs} icon={PackageIcon} footerSubtext="pcs potongan siap pakai" />
+    <StatCard title="Stok Habis" value={stokHabis} icon={PackageXIcon} footerSubtext="stok potongan dengan stok 0" />
   {/if}
 </div>
 
 <!-- ── Search ──────────────────────────────────────────────────────── -->
-<div class="mb-4">
-  <div class="relative max-w-sm">
+<div class="mb-4 flex flex-wrap items-center gap-3">
+  <div class="relative w-full max-w-sm">
     <svg class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
       <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
     </svg>
@@ -276,6 +281,11 @@
       class="w-full rounded-lg border border-gray-200 bg-white py-2 pl-9 pr-4 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none"
     />
   </div>
+  {#if groupHabis > 0}
+    <Button variant="outline" size="sm" onclick={() => (tampilHabis = !tampilHabis)}>
+      {tampilHabis ? "Sembunyikan yang habis" : `Tampilkan yang habis (${groupHabis})`}
+    </Button>
+  {/if}
 </div>
 
 <!-- ── Content ─────────────────────────────────────────────────────── -->

@@ -614,6 +614,26 @@ export async function simpanPembayaranGaji(
   data: Omit<PembayaranGajiRecord, 'id' | 'created_at'>
 ): Promise<string> {
   const colRef = collection(db, 'pembayaran_gaji');
+  if (!data.karyawan_uid || !data.periode_start || !data.periode_end) {
+    throw new Error('Data pembayaran gaji tidak lengkap.');
+  }
+  if (!Number.isFinite(data.total_gaji) || data.total_gaji < 0) {
+    throw new Error('Total gaji tidak valid.');
+  }
+  // Satu karyawan hanya boleh dibayar satu kali untuk periode yang sama,
+  // supaya gaji tidak terhitung ganda di kas dan laporan.
+  const sudahAda = await getDocs(
+    query(
+      colRef,
+      where('karyawan_uid', '==', data.karyawan_uid),
+      where('periode_start', '==', data.periode_start),
+      where('periode_end', '==', data.periode_end),
+    ),
+  );
+  const duplikat = sudahAda.docs.some((item) => (item.data() as PembayaranGajiRecord).divisi === data.divisi);
+  if (duplikat) {
+    throw new Error(`Gaji ${data.karyawan_nama} untuk periode ${data.periode_start} s/d ${data.periode_end} sudah pernah dicatat.`);
+  }
   const docRef = await addDoc(colRef, {
     ...data,
     created_at: serverTimestamp(),

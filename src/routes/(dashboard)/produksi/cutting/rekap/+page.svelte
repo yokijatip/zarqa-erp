@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { batchCache } from "$lib/stores/data-cache.svelte";
@@ -145,23 +146,23 @@
       const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
       const tanggal = new Date().toLocaleDateString("id-ID");
 
-      doc.setFontSize(16);
-      doc.text("Rekap Penugasan Cutting", 14, 16);
-      doc.setFontSize(9);
-      doc.text(`Dicetak: ${tanggal}`, 14, 22);
-
-      let startY = 28;
+      let startY = kopDokumen(doc, { judul: "Rekap Penugasan Cutting" });
       for (const group of rekapGroups) {
         if (startY > 178) {
           doc.addPage();
           startY = 16;
         }
+        doc.setFont("helvetica", "bold");
         doc.setFontSize(11);
-        doc.text(`${group.nama} - ${group.totalPcs} pcs`, 14, startY);
-        doc.setFontSize(8);
-        doc.text(`Total kain: ${group.totalKain}`, 14, startY + 5);
+        doc.setTextColor(...PDF_WARNA.indigo);
+        doc.text(`${group.nama}  ·  ${group.totalPcs} pcs`, MARGIN_X, startY);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(...PDF_WARNA.soft);
+        doc.text(`Total kain: ${group.totalKain}`, MARGIN_X, startY + 5);
 
         autoTable(doc, {
+          ...temaTabel(),
           startY: startY + 9,
           head: [["Tanggal", "Model", "Warna", "Jenis Kain", "Total Kain", "Estimasi", "Ukuran", "Status"]],
           body: group.rows.map((batch) => [
@@ -174,8 +175,7 @@
             ukuranText(batch),
             STATUS_LABEL[batch.status] ?? batch.status,
           ]),
-          styles: { fontSize: 8.5, cellPadding: 2, overflow: "linebreak" },
-          headStyles: { fillColor: [17, 24, 39] },
+          styles: { ...temaTabel().styles, fontSize: 8.5, cellPadding: 2, overflow: "linebreak" },
           columnStyles: {
             0: { cellWidth: 28 },
             3: { cellWidth: 38 },
@@ -186,6 +186,7 @@
         startY = (doc as any).lastAutoTable.finalY + 12;
       }
 
+      footerHalaman(doc);
       doc.save(`rekap-penugasan-cutting-${new Date().toISOString().slice(0, 10)}.pdf`);
     } finally {
       exporting = false;

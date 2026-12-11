@@ -121,17 +121,26 @@ export function hitungPenyusutanBulananAset(aset: AsetPerusahaan): number {
   return Math.max(0, (totalHarga - nilaiResidu) / masaManfaat);
 }
 
+/**
+ * Penyusutan aset pada satu periode (garis lurus, per bulan kalender).
+ * - range null = seluruh waktu: dihitung dari bulan mulai sampai hari ini.
+ * - Bulan yang belum terjadi tidak dihitung (periode yang berakhir di masa
+ *   depan, mis. "Tahun ini", dipotong sampai hari ini).
+ */
 export function hitungPenyusutanPeriode(
   aset: AsetPerusahaan,
   range: { start: Date; end: Date } | null,
+  sekarang: Date = new Date(),
 ): number {
   const mulai = asDate(aset.tanggal_mulai_penyusutan) ?? asDate(aset.tanggal_beli);
-  if (!mulai || !range) return 0;
+  if (!mulai) return 0;
   const masaManfaat = Math.max(0, Number(aset.masa_manfaat_bulan) || 0);
   const penyusutanBulanan = hitungPenyusutanBulananAset(aset);
-  if (masaManfaat <= 0 || penyusutanBulanan <= 0 || range.end < mulai) return 0;
-  const bulanPertama = Math.max(monthIndex(mulai), monthIndex(range.start));
-  const bulanTerakhir = Math.min(monthIndex(range.end), monthIndex(mulai) + masaManfaat - 1);
+  const efektif = range ?? { start: mulai, end: sekarang };
+  const akhir = efektif.end > sekarang ? sekarang : efektif.end;
+  if (masaManfaat <= 0 || penyusutanBulanan <= 0 || akhir < mulai) return 0;
+  const bulanPertama = Math.max(monthIndex(mulai), monthIndex(efektif.start));
+  const bulanTerakhir = Math.min(monthIndex(akhir), monthIndex(mulai) + masaManfaat - 1);
   const jumlahBulan = Math.max(0, bulanTerakhir - bulanPertama + 1);
   return jumlahBulan * penyusutanBulanan;
 }
@@ -157,6 +166,43 @@ function cleanText(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+const SEMUA_KATEGORI: Record<TipeTransaksiKeuangan, string[]> = {
+  pemasukan: Object.keys(KATEGORI_PEMASUKAN),
+  pengeluaran: Object.keys(KATEGORI_PENGELUARAN),
+};
+
+/** Tahun pembukuan yang sudah ditutup tidak boleh diubah lagi. */
+export async function pastikanPeriodeTerbuka(tanggal: Date | Timestamp | undefined | null): Promise<void> {
+  const date = asDate(tanggal ?? undefined);
+  if (!date) return;
+  const tahun = date.getFullYear();
+  const snap = await getDocs(
+    query(collection(db, COL_TUTUP_BUKU), where('tahun', '>=', tahun), limit(1)),
+  );
+  if (!snap.empty) {
+    throw new Error(
+      `Pembukuan tahun ${tahun} sudah ditutup. Transaksi di periode itu tidak dapat ditambah, diubah, atau dihapus.`,
+    );
+  }
+}
+
+function validasiTransaksi(input: {
+  tipe: TipeTransaksiKeuangan;
+  kategori: string;
+  tanggal: Date | Timestamp;
+  nominal: number;
+  deskripsi: string;
+}): void {
+  const tanggal = asDate(input.tanggal);
+  if (!tanggal || Number.isNaN(tanggal.getTime())) throw new Error('Tanggal transaksi tidak valid.');
+  const nominal = Number(input.nominal);
+  if (!Number.isFinite(nominal) || nominal <= 0) throw new Error('Nominal harus lebih dari 0.');
+  if (!input.deskripsi?.trim()) throw new Error('Deskripsi wajib diisi.');
+  if (!SEMUA_KATEGORI[input.tipe]?.includes(input.kategori)) {
+    throw new Error('Kategori tidak sesuai dengan tipe transaksi.');
+  }
+}
+
 function isTutupBukuTransaction(data: Partial<TransaksiKeuangan> | undefined): boolean {
   return data?.tipe === 'pengeluaran' && data.kategori === 'pembagian_laba' && data.referensi?.startsWith('tutup_buku:') === true;
 }
@@ -169,6 +215,8 @@ export function kategoriLabel(tipe: TipeTransaksiKeuangan, kategori: string): st
 }
 
 export async function addTransaksiKeuangan(data: TransaksiKeuanganInput): Promise<string> {
+  validasiTransaksi(data);
+  await pastikanPeriodeTerbuka(data.tanggal);
   const dampakLabaRugi = transaksiBerdampakLabaRugi(data.tipe, data.kategori);
   const ref = await addDoc(collection(db, COL), {
     tipe: data.tipe,
@@ -195,7 +243,20 @@ export async function updateTransaksiKeuangan(
 ): Promise<void> {
   const existingSnap = await getDoc(doc(db, COL, id));
   const existing = existingSnap.data() as TransaksiKeuangan | undefined;
+  if (!existing) throw new Error('Transaksi tidak ditemukan.');
   if (isTutupBukuTransaction(existing)) throw new Error('Transaksi pembagian laba dari tutup buku tidak dapat diedit.');
+
+  const tipeAkhir = data.tipe ?? existing.tipe;
+  const kategoriAkhir = data.kategori ?? existing.kategori;
+  validasiTransaksi({
+    tipe: tipeAkhir,
+    kategori: kategoriAkhir,
+    tanggal: data.tanggal ?? existing.tanggal,
+    nominal: data.nominal ?? existing.nominal,
+    deskripsi: data.deskripsi ?? existing.deskripsi,
+  });
+  await pastikanPeriodeTerbuka(existing.tanggal);
+  if (data.tanggal !== undefined) await pastikanPeriodeTerbuka(data.tanggal);
 
   const payload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
@@ -222,7 +283,9 @@ export async function updateTransaksiKeuangan(
 export async function deleteTransaksiKeuangan(id: string): Promise<void> {
   const existingSnap = await getDoc(doc(db, COL, id));
   const existing = existingSnap.data() as TransaksiKeuangan | undefined;
+  if (!existing) return;
   if (isTutupBukuTransaction(existing)) throw new Error('Transaksi pembagian laba dari tutup buku tidak dapat dihapus.');
+  await pastikanPeriodeTerbuka(existing.tanggal);
   await deleteDoc(doc(db, COL, id));
 }
 
@@ -271,7 +334,17 @@ export async function getSaldoAwalKeuangan(): Promise<SaldoAwalKeuangan | null> 
   return { id: item.id, ...item.data() } as SaldoAwalKeuangan;
 }
 
+async function pastikanBelumAdaTutupBuku(): Promise<void> {
+  const snap = await getDocs(query(collection(db, COL_TUTUP_BUKU), limit(1)));
+  if (!snap.empty) {
+    throw new Error('Saldo awal tidak dapat diubah atau dihapus setelah ada tutup buku tahunan.');
+  }
+}
+
 export async function saveSaldoAwalKeuangan(data: SaldoAwalKeuanganInput, id?: string): Promise<string> {
+  await pastikanBelumAdaTutupBuku();
+  const tanggalSaldo = asDate(data.tanggal);
+  if (!tanggalSaldo || Number.isNaN(tanggalSaldo.getTime())) throw new Error('Tanggal saldo awal tidak valid.');
   const payload = {
     tanggal: toTimestamp(data.tanggal),
     saldo_kas: Math.max(0, Number(data.saldo_kas) || 0),
@@ -295,6 +368,7 @@ export async function saveSaldoAwalKeuangan(data: SaldoAwalKeuanganInput, id?: s
 }
 
 export async function deleteSaldoAwalKeuangan(id: string): Promise<void> {
+  await pastikanBelumAdaTutupBuku();
   await deleteDoc(doc(db, COL_SALDO_AWAL, id));
 }
 
@@ -409,69 +483,119 @@ export async function deleteBudgetBulanan(id: string): Promise<void> {
   await deleteDoc(doc(db, COL_BUDGET, id));
 }
 
+function validasiAset(input: { nama_aset?: string; tanggal_beli?: Date | Timestamp; jumlah: number; harga_satuan: number }): void {
+  if (!input.nama_aset?.trim()) throw new Error('Nama aset wajib diisi.');
+  const tanggal = asDate(input.tanggal_beli);
+  if (!tanggal || Number.isNaN(tanggal.getTime())) throw new Error('Tanggal beli tidak valid.');
+  if (!Number.isFinite(input.jumlah) || input.jumlah < 1) throw new Error('Jumlah aset minimal 1.');
+  if (!Number.isFinite(input.harga_satuan) || input.harga_satuan < 0) throw new Error('Harga satuan tidak valid.');
+}
+
+/**
+ * Mencatat aset. Bila catatPengeluaran aktif, pembelian aset tercatat sebagai
+ * pengeluaran kas dalam satu transaksi Firestore yang sama dengan aset itu
+ * (tidak ada pengeluaran tanpa aset, atau sebaliknya).
+ */
 export async function addAsetPerusahaan(
   data: AsetPerusahaanInput,
   options: { catatPengeluaran?: boolean } = {},
 ): Promise<string> {
   const jumlah = Math.max(1, Number(data.jumlah) || 1);
   const hargaSatuan = Math.max(0, Number(data.harga_satuan) || 0);
+  validasiAset({ nama_aset: data.nama_aset, tanggal_beli: data.tanggal_beli, jumlah, harga_satuan: hargaSatuan });
   const totalHarga = jumlah * hargaSatuan;
-  let transaksiId: string | undefined;
+  const catatKas = options.catatPengeluaran !== false && totalHarga > 0;
+  if (catatKas) await pastikanPeriodeTerbuka(data.tanggal_beli);
 
-  if (options.catatPengeluaran !== false && totalHarga > 0) {
-    transaksiId = await addTransaksiKeuangan({
-      tipe: 'pengeluaran',
-      kategori: 'aset',
-      tanggal: data.tanggal_beli,
-      nominal: totalHarga,
-      deskripsi: `Pembelian aset: ${data.nama_aset.trim()}`,
-      metode: data.metode_pembayaran,
-      referensi: data.nomor_invoice,
-      catatan: data.catatan,
-      dibuat_oleh_uid: data.dibuat_oleh_uid,
-      dibuat_oleh_nama: data.dibuat_oleh_nama,
+  const asetRef = doc(collection(db, COL_ASET));
+  const transaksiRef = catatKas ? doc(collection(db, COL)) : null;
+
+  await runTransaction(db, async (transaction) => {
+    if (transaksiRef) {
+      transaction.set(transaksiRef, {
+        tipe: 'pengeluaran',
+        kategori: 'aset',
+        tanggal: toTimestamp(data.tanggal_beli),
+        nominal: totalHarga,
+        deskripsi: `Pembelian aset: ${data.nama_aset.trim()}`,
+        dampak_laba_rugi: false,
+        jenis_transaksi: 'pembelian_aset',
+        ...(data.metode_pembayaran ? { metode: data.metode_pembayaran } : {}),
+        ...(cleanText(data.nomor_invoice) ? { referensi: cleanText(data.nomor_invoice) } : {}),
+        ...(cleanText(data.catatan) ? { catatan: cleanText(data.catatan) } : {}),
+        ...(data.dibuat_oleh_uid ? { dibuat_oleh_uid: data.dibuat_oleh_uid } : {}),
+        ...(data.dibuat_oleh_nama ? { dibuat_oleh_nama: data.dibuat_oleh_nama } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    transaction.set(asetRef, {
+      nama_aset: data.nama_aset.trim(),
+      kategori: data.kategori,
+      tanggal_beli: toTimestamp(data.tanggal_beli),
+      jumlah,
+      harga_satuan: hargaSatuan,
+      total_harga: totalHarga,
+      ...(data.nilai_saat_ini !== undefined ? { nilai_saat_ini: Math.max(0, Number(data.nilai_saat_ini) || 0) } : {}),
+      ...(data.metode_penyusutan ? { metode_penyusutan: data.metode_penyusutan } : {}),
+      ...(data.masa_manfaat_bulan !== undefined ? { masa_manfaat_bulan: Math.max(0, Number(data.masa_manfaat_bulan) || 0) } : {}),
+      ...(data.nilai_residu !== undefined ? { nilai_residu: Math.max(0, Number(data.nilai_residu) || 0) } : {}),
+      ...(data.tanggal_mulai_penyusutan ? { tanggal_mulai_penyusutan: toTimestamp(data.tanggal_mulai_penyusutan) } : {}),
+      ...(cleanText(data.lokasi) ? { lokasi: cleanText(data.lokasi) } : {}),
+      ...(cleanText(data.supplier) ? { supplier: cleanText(data.supplier) } : {}),
+      ...(data.metode_pembayaran ? { metode_pembayaran: data.metode_pembayaran } : {}),
+      ...(cleanText(data.nomor_invoice) ? { nomor_invoice: cleanText(data.nomor_invoice) } : {}),
+      kondisi: data.kondisi,
+      ...(cleanText(data.catatan) ? { catatan: cleanText(data.catatan) } : {}),
+      ...(transaksiRef ? { transaksi_id: transaksiRef.id } : {}),
+      ...(data.dibuat_oleh_uid ? { dibuat_oleh_uid: data.dibuat_oleh_uid } : {}),
+      ...(data.dibuat_oleh_nama ? { dibuat_oleh_nama: data.dibuat_oleh_nama } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-  }
-
-  const ref = await addDoc(collection(db, COL_ASET), {
-    nama_aset: data.nama_aset.trim(),
-    kategori: data.kategori,
-    tanggal_beli: toTimestamp(data.tanggal_beli),
-    jumlah,
-    harga_satuan: hargaSatuan,
-    total_harga: totalHarga,
-    ...(data.nilai_saat_ini !== undefined ? { nilai_saat_ini: Math.max(0, Number(data.nilai_saat_ini) || 0) } : {}),
-    ...(data.metode_penyusutan ? { metode_penyusutan: data.metode_penyusutan } : {}),
-    ...(data.masa_manfaat_bulan !== undefined ? { masa_manfaat_bulan: Math.max(0, Number(data.masa_manfaat_bulan) || 0) } : {}),
-    ...(data.nilai_residu !== undefined ? { nilai_residu: Math.max(0, Number(data.nilai_residu) || 0) } : {}),
-    ...(data.tanggal_mulai_penyusutan ? { tanggal_mulai_penyusutan: toTimestamp(data.tanggal_mulai_penyusutan) } : {}),
-    ...(cleanText(data.lokasi) ? { lokasi: cleanText(data.lokasi) } : {}),
-    ...(cleanText(data.supplier) ? { supplier: cleanText(data.supplier) } : {}),
-    ...(data.metode_pembayaran ? { metode_pembayaran: data.metode_pembayaran } : {}),
-    ...(cleanText(data.nomor_invoice) ? { nomor_invoice: cleanText(data.nomor_invoice) } : {}),
-    kondisi: data.kondisi,
-    ...(cleanText(data.catatan) ? { catatan: cleanText(data.catatan) } : {}),
-    ...(transaksiId ? { transaksi_id: transaksiId } : {}),
-    ...(data.dibuat_oleh_uid ? { dibuat_oleh_uid: data.dibuat_oleh_uid } : {}),
-    ...(data.dibuat_oleh_nama ? { dibuat_oleh_nama: data.dibuat_oleh_nama } : {}),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   });
-  return ref.id;
+  return asetRef.id;
 }
 
+/**
+ * Mengubah aset. Bila aset punya transaksi pembelian (transaksi_id), nominal,
+ * tanggal, dan keterangan transaksi itu ikut disesuaikan agar kas tetap sama
+ * dengan nilai aset.
+ */
 export async function updateAsetPerusahaan(
   id: string,
   data: Partial<AsetPerusahaanInput>,
 ): Promise<void> {
-  const payload: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
-  };
-  if (data.nama_aset !== undefined) payload.nama_aset = data.nama_aset.trim();
+  const asetRef = doc(db, COL_ASET, id);
+  const existingSnap = await getDoc(asetRef);
+  if (!existingSnap.exists()) throw new Error('Aset tidak ditemukan.');
+  const existing = { id: existingSnap.id, ...existingSnap.data() } as AsetPerusahaan;
+
+  const jumlah = Math.max(1, Number(data.jumlah ?? existing.jumlah ?? 1) || 1);
+  const hargaSatuan = Math.max(0, Number(data.harga_satuan ?? existing.harga_satuan ?? 0) || 0);
+  const namaAset = (data.nama_aset ?? existing.nama_aset ?? '').trim();
+  const tanggalBeli = data.tanggal_beli ?? existing.tanggal_beli;
+  validasiAset({ nama_aset: namaAset, tanggal_beli: tanggalBeli, jumlah, harga_satuan: hargaSatuan });
+  const totalHarga = jumlah * hargaSatuan;
+
+  const transaksiTerkait = existing.transaksi_id;
+  const kasBerubah =
+    Boolean(transaksiTerkait) &&
+    (totalHarga !== existing.total_harga ||
+      (data.tanggal_beli !== undefined && asDate(data.tanggal_beli)?.getTime() !== asDate(existing.tanggal_beli)?.getTime()) ||
+      namaAset !== existing.nama_aset);
+  if (kasBerubah) {
+    await pastikanPeriodeTerbuka(existing.tanggal_beli);
+    await pastikanPeriodeTerbuka(tanggalBeli);
+  }
+
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (data.nama_aset !== undefined) payload.nama_aset = namaAset;
   if (data.kategori !== undefined) payload.kategori = data.kategori;
   if (data.tanggal_beli !== undefined) payload.tanggal_beli = toTimestamp(data.tanggal_beli);
-  if (data.jumlah !== undefined) payload.jumlah = Math.max(1, Number(data.jumlah) || 1);
-  if (data.harga_satuan !== undefined) payload.harga_satuan = Math.max(0, Number(data.harga_satuan) || 0);
+  if (data.jumlah !== undefined) payload.jumlah = jumlah;
+  if (data.harga_satuan !== undefined) payload.harga_satuan = hargaSatuan;
   if (data.nilai_saat_ini !== undefined) payload.nilai_saat_ini = Math.max(0, Number(data.nilai_saat_ini) || 0);
   if (data.metode_penyusutan !== undefined) payload.metode_penyusutan = data.metode_penyusutan;
   if (data.masa_manfaat_bulan !== undefined) payload.masa_manfaat_bulan = Math.max(0, Number(data.masa_manfaat_bulan) || 0);
@@ -483,20 +607,40 @@ export async function updateAsetPerusahaan(
   if (data.nomor_invoice !== undefined) payload.nomor_invoice = cleanText(data.nomor_invoice) ?? '';
   if (data.kondisi !== undefined) payload.kondisi = data.kondisi;
   if (data.catatan !== undefined) payload.catatan = cleanText(data.catatan) ?? '';
+  payload.total_harga = totalHarga;
 
-  if (data.jumlah !== undefined || data.harga_satuan !== undefined) {
-    const existingSnap = await getDoc(doc(db, COL_ASET, id));
-    const existing = existingSnap.data() as AsetPerusahaan | undefined;
-    const jumlah = Math.max(1, Number(data.jumlah ?? existing?.jumlah ?? 1) || 1);
-    const hargaSatuan = Math.max(0, Number(data.harga_satuan ?? existing?.harga_satuan ?? 0) || 0);
-    payload.total_harga = jumlah * hargaSatuan;
-  }
-
-  await updateDoc(doc(db, COL_ASET, id), payload);
+  await runTransaction(db, async (transaction) => {
+    transaction.update(asetRef, payload);
+    if (transaksiTerkait && kasBerubah) {
+      const transaksiRef = doc(db, COL, transaksiTerkait);
+      const transaksiSnap = await transaction.get(transaksiRef);
+      if (transaksiSnap.exists()) {
+        transaction.update(transaksiRef, {
+          nominal: totalHarga,
+          tanggal: toTimestamp(tanggalBeli),
+          deskripsi: `Pembelian aset: ${namaAset}`,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  });
 }
 
+/**
+ * Menghapus aset beserta transaksi pembelian yang dibuat bersamanya, sehingga
+ * kas kembali seperti sebelum aset dicatat. Aset yang dijual atau rusak
+ * sebaiknya diubah kondisinya, bukan dihapus.
+ */
 export async function deleteAsetPerusahaan(id: string): Promise<void> {
-  await deleteDoc(doc(db, COL_ASET, id));
+  const asetRef = doc(db, COL_ASET, id);
+  const snap = await getDoc(asetRef);
+  if (!snap.exists()) return;
+  const aset = { id: snap.id, ...snap.data() } as AsetPerusahaan;
+  if (aset.transaksi_id) await pastikanPeriodeTerbuka(aset.tanggal_beli);
+  await runTransaction(db, async (transaction) => {
+    if (aset.transaksi_id) transaction.delete(doc(db, COL, aset.transaksi_id));
+    transaction.delete(asetRef);
+  });
 }
 
 export async function getAsetPerusahaan(): Promise<AsetPerusahaan[]> {

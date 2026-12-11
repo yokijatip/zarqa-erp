@@ -94,7 +94,7 @@
       <Card.Title
         class="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl {valueClass}"
       >
-        {value}
+        {typeof value === 'number' ? value.toLocaleString('id-ID') : value}
       </Card.Title>
     {/if}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { getBatchListByDateRange } from "$lib/firebase/batch-produksi";
   import { getRiwayatBarangKeluarByPeriod, getStokBarangJadi } from "$lib/firebase/barang-jadi";
   import { getStokKainList } from "$lib/firebase/stok-kain";
@@ -661,31 +662,28 @@
       const autoTable = (await import("jspdf-autotable")).default;
       const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
       const pageHeight = doc.internal.pageSize.getHeight();
-      let nextY = 30;
+      let nextY = 36;
 
       function appendTable(title: string, head: string[], body: Array<Array<string | number>>) {
         if (nextY > pageHeight - 45) {
           doc.addPage();
           nextY = 18;
         }
-        doc.setFontSize(11);
-        doc.text(title, 14, nextY);
+        nextY = judulBagian(doc, title, nextY);
         autoTable(doc, {
-          startY: nextY + 4,
+          ...temaTabel(),
+          startY: nextY + 1,
           head: [head],
           body: body.length ? body : [[`Tidak ada data ${title.toLowerCase()}.`, ...Array(Math.max(0, head.length - 1)).fill("")]],
-          theme: "grid",
-          styles: { fontSize: 7, cellPadding: 2 },
-          headStyles: { fillColor: [17, 24, 39] },
-          margin: { left: 14, right: 14 },
+          styles: { ...temaTabel().styles, fontSize: 7.5, cellPadding: 2 },
         });
-        nextY = ((doc as any).lastAutoTable?.finalY ?? nextY) + 8;
+        nextY = ((doc as any).lastAutoTable?.finalY ?? nextY) + 10;
       }
 
-      doc.setFontSize(16);
-      doc.text(`Zarqa - ${exportSectionLabel}`, 14, 16);
-      doc.setFontSize(10);
-      doc.text(`Periode: ${formatDate(dateRange?.start ?? null)} - ${formatDate(dateRange?.end ?? null)}`, 14, 23);
+      nextY = kopDokumen(doc, {
+        judul: exportSectionLabel,
+        keterangan: [`Periode ${formatDate(dateRange?.start ?? null)} - ${formatDate(dateRange?.end ?? null)}`],
+      });
 
       if (exportSection === "semua" || exportSection === "keuangan") {
         appendTable(
@@ -764,6 +762,7 @@
         );
       }
 
+      footerHalaman(doc);
       doc.save(`laporan-${exportSection}-${new Date().toISOString().slice(0, 10)}.pdf`);
     } finally {
       exporting = false;
@@ -803,13 +802,13 @@
     <div class="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMsg}</div>
   {/if}
 
-  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
-    <StatCard title="Penjualan" value={rupiah(penjualan)} icon={TrendingUpIcon} {loading} footerSubtext={`${listBarangKeluarRows.length} list / ${totalKeluarPcs} pcs`} class="border-green-100 bg-green-50" valueClass="text-green-700" />
-    <StatCard title="HPP" value={rupiah(hpp)} icon={FactoryIcon} {loading} footerSubtext="barang yang sudah keluar" class="border-orange-100 bg-orange-50" valueClass="text-orange-700" />
-    <StatCard title="Laba Kotor" value={rupiah(labaKotor)} icon={TrendingUpIcon} {loading} footerSubtext="penjualan dikurangi HPP" class="border-sky-100 bg-sky-50" valueClass="text-sky-700" />
-    <StatCard title="Laba Bersih" value={rupiah(labaBersih)} icon={WalletIcon} {loading} footerSubtext="estimasi tutup buku" class={labaBersih < 0 ? "border-red-100 bg-red-50" : "border-blue-100 bg-blue-50"} valueClass={labaBersih < 0 ? "text-red-600" : "text-blue-700"} />
-    <StatCard title="Saldo Kas Akhir" value={rupiah(kasBersih)} icon={WalletIcon} {loading} footerSubtext="saldo awal + perubahan kas periode" class={kasBersih < 0 ? "border-red-100 bg-red-50" : "border-emerald-100 bg-emerald-50"} valueClass={kasBersih < 0 ? "text-red-600" : "text-emerald-700"} />
-    <StatCard title="Nilai Persediaan" value={rupiah(nilaiGudang + nilaiPersediaanKain)} icon={BoxesIcon} {loading} footerSubtext={`${stokJadiPcs} pcs jadi / ${stokKainTotal.toLocaleString("id-ID")} kain`} class="border-teal-100 bg-teal-50" valueClass="text-teal-700" />
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <StatCard title="Penjualan" value={rupiah(penjualan)} icon={TrendingUpIcon} {loading} footerSubtext={`${listBarangKeluarRows.length} list / ${totalKeluarPcs} pcs`} />
+    <StatCard title="HPP" value={rupiah(hpp)} icon={FactoryIcon} {loading} footerSubtext="barang yang sudah keluar" />
+    <StatCard title="Laba Kotor" value={rupiah(labaKotor)} icon={TrendingUpIcon} {loading} footerSubtext="penjualan dikurangi HPP" />
+    <StatCard title="Laba Bersih" value={rupiah(labaBersih)} icon={WalletIcon} {loading} footerSubtext="estimasi tutup buku" class={labaBersih < 0 ? "border-red-200 bg-red-50" : ""} valueClass={labaBersih < 0 ? "text-red-600" : ""} />
+    <StatCard title="Saldo Kas Akhir" value={rupiah(kasBersih)} icon={WalletIcon} {loading} footerSubtext="saldo awal + perubahan kas periode" class={kasBersih < 0 ? "border-red-200 bg-red-50" : ""} valueClass={kasBersih < 0 ? "text-red-600" : ""} />
+    <StatCard title="Nilai Persediaan" value={rupiah(nilaiGudang + nilaiPersediaanKain)} icon={BoxesIcon} {loading} footerSubtext={`${stokJadiPcs} pcs jadi / ${stokKainTotal.toLocaleString("id-ID")} kain`} />
   </div>
 
   <div class="flex flex-wrap gap-2 rounded-xl border border-gray-100 bg-white p-2 shadow-sm">

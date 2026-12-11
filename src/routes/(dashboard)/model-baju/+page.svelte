@@ -1142,13 +1142,16 @@
     {#each filteredList as model}
       {@const nonaktif = !model.aktif}
       {@const addOns = getAddOnPenjualan(model)}
+      {@const ukuranAda = UKURAN_ORDER.filter((u) => model.ukuran_tersedia.includes(u))}
+      {@const adaYard = Object.values(model.kebutuhan_yard_per_pcs ?? {}).some((v) => (v ?? 0) > 0)}
+      {@const rp = (n?: number) => (n ? `Rp${n.toLocaleString("id-ID")}` : "-")}
 
       <div
         class="flex flex-col overflow-hidden rounded-xl border {nonaktif
           ? 'border-gray-200 opacity-70'
           : 'border-gray-100'} bg-white shadow-sm transition hover:shadow-md"
       >
-        <div class="flex h-44 w-full items-center justify-center overflow-hidden bg-gray-50">
+        <div class="flex h-36 w-full items-center justify-center overflow-hidden bg-gray-50">
           {#if model.foto_url && !failedPhotos[model.id]}
             <img
               src={model.foto_url}
@@ -1187,7 +1190,8 @@
 
         <!-- Card Body -->
         <div class="flex-1 space-y-4 px-5 py-4">
-          <!-- Ukuran -->
+          <!-- Ukuran (tabel di bawah sudah memuat ukuran bila ada data) -->
+          {#if !(adaYard || $isOwner)}
           <div>
             <p
               class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400"
@@ -1207,6 +1211,8 @@
               {/each}
             </div>
           </div>
+
+          {/if}
 
           <!-- Warna Tersedia -->
           {#if !model.stok_model_id && (model.warna_tersedia ?? []).length > 0}
@@ -1262,65 +1268,60 @@
             </div>
           {/if}
 
-          {#if Object.values(model.kebutuhan_yard_per_pcs ?? {}).some((v) => (v ?? 0) > 0)}
-            <div>
-              <p class="mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                Kebutuhan Yard / Pcs
-              </p>
-              <div class="flex flex-wrap gap-1.5 text-xs">
-                {#each UKURAN_ORDER.filter((u) => model.kebutuhan_yard_per_pcs?.[u]) as u}
-                  <span class="rounded-md border border-border bg-transparent px-2 py-0.5 font-medium text-muted-foreground">
-                    {u}: {model.kebutuhan_yard_per_pcs?.[u]} yd
-                  </span>
-                {/each}
-              </div>
+          {#if ukuranAda.length > 0 && (adaYard || $isOwner)}
+            <div class="overflow-hidden rounded-lg border border-border">
+              <table class="w-full text-xs tabular-nums">
+                <thead>
+                  <tr class="bg-muted/60 text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <th class="px-2.5 py-1.5 text-left font-semibold">Ukuran</th>
+                    {#if adaYard}<th class="px-2.5 py-1.5 text-right font-semibold">Kain (yd)</th>{/if}
+                    {#if $isOwner}
+                      <th class="px-2.5 py-1.5 text-right font-semibold">Harga jual</th>
+                      <th class="px-2.5 py-1.5 text-right font-semibold">Produksi</th>
+                    {/if}
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each ukuranAda as u}
+                    <tr class="border-t border-border">
+                      <td class="px-2.5 py-1.5 font-semibold text-foreground">{u}</td>
+                      {#if adaYard}<td class="px-2.5 py-1.5 text-right text-muted-foreground">{model.kebutuhan_yard_per_pcs?.[u] ?? "-"}</td>{/if}
+                      {#if $isOwner}
+                        <td class="px-2.5 py-1.5 text-right text-foreground">{rp(model.harga_jual_per_ukuran?.[u])}</td>
+                        <td class="px-2.5 py-1.5 text-right text-muted-foreground">{rp(model.harga_produksi_per_ukuran?.[u])}</td>
+                      {/if}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
             </div>
           {/if}
 
-          {#if $isOwner}
-          <!-- Harga per ukuran -->
-          <div class="border-t border-gray-100 pt-2.5">
-            <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-              Harga Jual / Ukuran
-            </p>
-            <div class="flex flex-wrap gap-1.5 text-xs">
-              {#each UKURAN_ORDER.filter((u) => model.ukuran_tersedia.includes(u)) as u}
-                <span class="rounded-md border border-border bg-transparent px-2 py-0.5 font-medium text-muted-foreground">
-                  {u}: {model.harga_jual_per_ukuran?.[u] ? `Rp${model.harga_jual_per_ukuran[u].toLocaleString("id-ID")}` : "-"}
-                </span>
-              {/each}
-            </div>
-          </div>
-
-          {#each Object.entries(model.harga_jual_per_kanal ?? {}) as [channelId, prices]}
-            <div class="mt-2 border-t border-gray-100 pt-2.5">
-              <p class="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                <ChannelLogo name={namaKanal(channelId)} size="sm" />
-                Harga {namaKanal(channelId)} / Ukuran
-              </p>
-              <div class="flex flex-wrap gap-1.5 text-xs">
-                {#each UKURAN_ORDER.filter((u) => model.ukuran_tersedia.includes(u)) as u}
-                  <span class="rounded-md border border-border bg-transparent px-2 py-0.5 font-medium text-muted-foreground">
-                    {u}: {prices[u] ? `Rp${prices[u].toLocaleString("id-ID")}` : "-"}
-                  </span>
+          {#if $isOwner && Object.keys(model.harga_jual_per_kanal ?? {}).length > 0}
+            <details class="group rounded-lg border border-border">
+              <summary class="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted">
+                Harga per kanal penjualan ({Object.keys(model.harga_jual_per_kanal ?? {}).length})
+                <span class="text-[11px] transition-transform group-open:rotate-180">⌄</span>
+              </summary>
+              <div class="space-y-2 border-t border-border p-2.5">
+                {#each Object.entries(model.harga_jual_per_kanal ?? {}) as [channelId, prices]}
+                  <div>
+                    <p class="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      <ChannelLogo name={namaKanal(channelId)} size="sm" />
+                      {namaKanal(channelId)}
+                    </p>
+                    <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs tabular-nums">
+                      {#each ukuranAda as u}
+                        <div class="flex justify-between"><span class="text-muted-foreground">{u}</span><span class="text-foreground">{rp(prices[u])}</span></div>
+                      {/each}
+                    </div>
+                  </div>
                 {/each}
               </div>
-            </div>
-          {/each}
+            </details>
+          {/if}
 
-          <div>
-            <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-              Harga Produksi / Ukuran
-            </p>
-            <div class="flex flex-wrap gap-1.5 text-xs">
-              {#each UKURAN_ORDER.filter((u) => model.ukuran_tersedia.includes(u)) as u}
-                <span class="rounded-md border border-border bg-transparent px-2 py-0.5 font-medium text-muted-foreground">
-                  {u}: {model.harga_produksi_per_ukuran?.[u] ? `Rp${model.harga_produksi_per_ukuran[u].toLocaleString("id-ID")}` : "-"}
-                </span>
-              {/each}
-            </div>
-          </div>
-
+          {#if $isOwner}
           <!-- Tarif Default -->
           {#if (model.tarif_cutting || model.tarif_jahit || model.tarif_steam)}
             <div>
@@ -1384,7 +1385,7 @@
               <Button
                 variant="outline"
                 size="sm"
-                class="w-full border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+                class="w-full"
                 onclick={() => openVariantManager(model)}
               >
                 Kelola Add-on
@@ -1502,7 +1503,7 @@
     if (!o) resetForm();
   }}
 >
-  <Dialog.Content class="flex max-h-[90vh] max-w-lg flex-col gap-0 p-0">
+  <Dialog.Content class="flex max-h-[90vh] overflow-hidden max-w-lg flex-col gap-0 p-0">
     <Dialog.Header class="shrink-0 px-6 pt-6 pb-2">
       <Dialog.Title>{formTitle}</Dialog.Title>
       <Dialog.Description>
@@ -1949,7 +1950,7 @@
     }
   }}
 >
-  <Dialog.Content class="flex max-h-[90vh] max-w-xl flex-col gap-0 p-0">
+  <Dialog.Content class="flex max-h-[90vh] overflow-hidden max-w-xl flex-col gap-0 p-0">
     <Dialog.Header class="shrink-0 px-6 pb-2 pt-6">
     <Dialog.Title>Add-on Penjualan</Dialog.Title>
       <Dialog.Description>

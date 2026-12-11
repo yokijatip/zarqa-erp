@@ -115,7 +115,7 @@
         Tidak ada data reject untuk batch ini.
       </p>
     {:else}
-      <div class="max-h-[60vh] space-y-3 overflow-y-auto">
+      <div class="space-y-3">
         {#each belumSelesai as item (item.id)}
           <div class="rounded-lg border border-red-200 bg-red-50/50 p-3">
             <div class="flex items-center justify-between">

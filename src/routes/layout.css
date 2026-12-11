@@ -4,16 +4,34 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
+  --background: #f6f1e6;
   --foreground: oklch(0.129 0.042 264.695);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.129 0.042 264.695);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
+  --primary: #1d2b53;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.968 0.007 247.896);
   --secondary-foreground: oklch(0.208 0.042 265.755);
   --muted: oklch(0.968 0.007 247.896);
@@ -29,14 +47,14 @@
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.908 0.013 255.508);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
+  --sidebar: #1d2b53;
+  --sidebar-foreground: #e9e4d6;
+  --sidebar-primary: #2d4a9a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2a3c70;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #2a3c70;
+  --sidebar-ring: #8fa3d9;
   --surface-soft: oklch(0.97 0.008 257);
   --surface-raised: oklch(0.94 0.012 257);
   --surface-strong: oklch(0.88 0.018 257);
@@ -262,6 +280,87 @@ html[data-theme="amoled"] {
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 }
+
+
+/* ── Dunia "Batik Indigo": dasar krem, rel indigo, arsir untuk angka perkiraan.
+   Dipakai halaman Dashboard dan Keuangan lewat class .zq. ── */
+.zq,
+[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"] {
+  --zq-ground: #f6f1e6;
+  --zq-paper: #fffdf8;
+  --zq-line: #ddd5c2;
+  --zq-ink: #1c2233;
+  --zq-ink-soft: #565d70;
+  --zq-indigo: #1d2b53;
+  --zq-indigo-mid: #2d4a9a;
+  --zq-soga: #8a4b2a;
+  --zq-good: #2f7d4f;
+  --zq-bad: #b3382c;
+  --zq-warn: #9a6a0c;
+  font-family: "Public Sans", system-ui, sans-serif;
+  color: var(--zq-ink);
+  font-variant-numeric: tabular-nums;
+}
+.zq-card {
+  background: var(--zq-paper);
+  border: 1px solid var(--zq-line);
+  border-radius: 0.75rem;
+}
+.zq-card-indigo {
+  background: var(--zq-indigo);
+  border: 1px solid var(--zq-indigo);
+  border-radius: 0.75rem;
+  color: #fff;
+}
+.zq-label { color: var(--zq-ink-soft); font-size: 0.8125rem; font-weight: 500; }
+.zq-figure { font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+.zq-good { color: var(--zq-good); }
+.zq-bad { color: var(--zq-bad); }
+.zq-soft { color: var(--zq-ink-soft); }
+.zq-hatch {
+  background-image: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 6px);
+}
+/* Pita arsir di bawah angka = nilai perkiraan, bukan fakta. */
+.zq-est {
+  --zq-hatch-color: var(--zq-soga);
+  display: inline-block;
+  padding-bottom: 0.4rem;
+  background-image: repeating-linear-gradient(45deg, var(--zq-hatch-color) 0 2px, transparent 2px 6px);
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+}
+.zq-notice-warn {
+  background: #fbeccb; border: 1px solid #e0b75a; color: #5f4206; border-radius: 0.625rem;
+}
+.zq-notice-bad {
+  background: #f8dfdb; border: 1px solid #dd9a92; color: #7a231a; border-radius: 0.625rem;
+}
+.zq-focus:focus-visible { outline: 2px solid var(--zq-indigo-mid); outline-offset: 2px; }
+
+/* Pemetaan warna umum ke token Batik Indigo untuk halaman yang belum ditulis ulang
+   (Gudang). Hanya berlaku di dalam .zq-remap. */
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.01em; color: var(--zq-ink); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-white { background-color: var(--zq-paper); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-gray-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-gray-50\/50 { background-color: var(--zq-ground); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-gray-100 { background-color: #ece5d3; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-gray-100, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-gray-200, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .divide-gray-100 > :not(:last-child), :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .divide-gray-50 > :not(:last-child) { border-color: var(--zq-line); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-900, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-800, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-700 { color: var(--zq-ink); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-600, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-500 { color: var(--zq-ink-soft); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-gray-400 { color: #6f7589; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .hover\:bg-gray-50:hover { background-color: var(--zq-ground); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-blue-600, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-blue-700 { color: var(--zq-indigo-mid); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-blue-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-blue-600 { background-color: var(--zq-indigo-mid); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-cyan-700, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-cyan-800, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-violet-700, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-violet-800 { color: var(--zq-indigo); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-cyan-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-violet-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-blue-50 { background-color: #e6e9f4; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-cyan-100, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-violet-100, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-blue-100 { border-color: #c9d0e6; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-green-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-emerald-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-teal-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-green-600, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-emerald-600 { background-color: var(--zq-good); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-emerald-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-green-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-teal-50 { background-color: #e4efe7; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-emerald-100, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-green-100, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .border-teal-100 { border-color: #bfd8c8; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-emerald-600, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-emerald-700, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-emerald-800, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-green-600, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-green-700, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-green-800, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-teal-700 { color: var(--zq-good); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-purple-50, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .bg-indigo-50 { background-color: #e6e9f4; }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-purple-700, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-purple-600 { color: var(--zq-indigo-mid); }
+:is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-cyan-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-violet-500, :is(.zq-remap, [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) .text-blue-500 { color: var(--zq-indigo-mid); }
 
 @layer base {
   * {

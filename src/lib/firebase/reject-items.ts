@@ -11,6 +11,7 @@ import type {
   DetailUkuran, StatusBatch, RejectAttribusi, BatchProduksi, SumberProduksi,
 } from '$lib/types';
 import { canonicalUkuran, ukuranAliases } from '$lib/types';
+import { pilihDokumenStok } from './stok-util';
 
 const COL_REJECT = 'reject_items';
 const COL_JADI = 'stok_barang_jadi';
@@ -152,9 +153,12 @@ export async function getRejectItemsByBatch(batchId: string): Promise<RejectItem
 
 // Semua reject yang masih pending, lintas batch — untuk halaman rekap/monitor kalau dibutuhkan nanti
 export async function getRejectItemsPending(): Promise<RejectItem[]> {
-  const q = query(collection(db, COL_REJECT), where('status', '==', 'pending'), orderBy('createdAt', 'desc'));
+  // Tanpa orderBy supaya tidak butuh composite index (status + createdAt); urut di client.
+  const q = query(collection(db, COL_REJECT), where('status', '==', 'pending'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => normalizeRejectItem(d.id, d.data()));
+  return snap.docs
+    .map((d) => normalizeRejectItem(d.id, d.data()))
+    .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 }
 
 export async function getRiwayatResolusiReject(rejectItemId: string): Promise<RiwayatResolusiReject[]> {
@@ -206,7 +210,7 @@ export async function resolveRejectItem(
     const stokQuerySnap = await getDocs(stokQuery);
     stokRef = stokQuerySnap.empty
       ? doc(db, COL_JADI, buildBarangJadiDocId(initialReject.model_id, ukuran, initialReject.nama_warna))
-      : stokQuerySnap.docs[0].ref;
+      : pilihDokumenStok(stokQuerySnap.docs).ref;
   }
 
   await runTransaction(db, async (transaction) => {

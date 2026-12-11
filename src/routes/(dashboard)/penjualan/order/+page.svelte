@@ -4,7 +4,7 @@
   import { goto } from "$app/navigation";
   import { getRiwayatBarangKeluarPage, prosesPendingBarangKeluar, batalItemBarangKeluar } from "$lib/firebase/barang-jadi";
   import type { FirestoreCursor } from "$lib/firebase/pagination";
-  import { barangJadiCache, modelBajuCache } from "$lib/stores/data-cache.svelte";
+  import { barangJadiCache, modelBajuCache, invalidateStokKeluar } from "$lib/stores/data-cache.svelte";
   import { currentUser } from "$lib/stores/auth.store";
   import { getPeriodRange, type DateRange } from "$lib/period";
   import PeriodSelector from "$lib/components/period-selector.svelte";
@@ -120,7 +120,7 @@
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
-    barangJadiCache.invalidate();
+    invalidateStokKeluar();
     await load();
     detailTarget = rows.find((row) => row.id === detailTarget?.id)?.original ?? detailTarget;
   }
@@ -131,7 +131,7 @@
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
-    barangJadiCache.invalidate();
+    invalidateStokKeluar();
     await load();
     if (result.deleted) {
       detailOpen = false;

@@ -7,6 +7,7 @@ import {
 import { db } from './config';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, ukuranAliases, type StokPotongan, type UkuranBaju } from '$lib/types';
+import { pilihDokumenStok } from './stok-util';
 
 const COL = 'stok_potongan';
 
@@ -102,7 +103,7 @@ export async function tambahStokPotongan(
     const snap = await getDocs(q);
     const ref = snap.empty
       ? doc(db, COL, buildStokPotonganDocId(modelId, ukuran, warna?.nama_warna))
-      : snap.docs[0].ref;
+      : pilihDokumenStok(snap.docs).ref;
 
     await runTransaction(db, async (transaction) => {
       const existingSnap = await transaction.get(ref);
@@ -147,7 +148,7 @@ export async function kurangiStokPotongan(
   const snap = await getDocs(q);
   if (snap.empty) throw new Error(`Stok potongan ukuran ${ukuran} tidak ditemukan`);
 
-  const ref = snap.docs[0].ref;
+  const ref = pilihDokumenStok(snap.docs).ref;
   await runTransaction(db, async (transaction) => {
     const existingSnap = await transaction.get(ref);
     if (!existingSnap.exists()) {

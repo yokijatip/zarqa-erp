@@ -370,7 +370,7 @@
 {/if}
 
 <Dialog.Root bind:open={openForm} onOpenChange={(open) => !open && resetForm()}>
-  <Dialog.Content class="flex max-h-[90vh] max-w-lg flex-col gap-0 p-0">
+  <Dialog.Content class="flex max-h-[90vh] overflow-hidden max-w-lg flex-col gap-0 p-0">
     <Dialog.Header class="shrink-0 px-6 pb-2 pt-6"><Dialog.Title>{isEditing ? 'Edit Model Hijab' : 'Tambah Model Hijab'}</Dialog.Title><Dialog.Description>{isEditing ? 'Perbarui master hijab dan harga pusatnya.' : 'Buat master hijab tanpa ukuran untuk dipakai di stok dan varian set.'}</Dialog.Description></Dialog.Header>
     <div class="flex-1 space-y-4 overflow-y-auto px-6 py-5">
       <div><label for="model-hijab-name" class="mb-1.5 block text-sm font-medium">Nama Hijab <span class="text-red-500">*</span></label><Input id="model-hijab-name" bind:value={fNama} placeholder="Contoh: Luna Zarqa" /></div>

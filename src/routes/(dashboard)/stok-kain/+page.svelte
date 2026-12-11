@@ -24,8 +24,6 @@
   import LayersIcon from "@lucide/svelte/icons/layers";
   import BoxIcon from "@lucide/svelte/icons/box";
   import AlertTriangleIcon from "@lucide/svelte/icons/alert-triangle";
-  import { Chart, registerables } from "chart.js";
-  Chart.register(...registerables);
 
   // ── State ──────────────────────────────────────────────────────────
   let stokList = $state<StokKain[]>([]);
@@ -151,7 +149,8 @@
   );
   let analyticsLoading = $state(false);
   let analyticsBatches = $state<BatchProduksi[]>([]);
-  let chartCanvas = $state<HTMLCanvasElement | null>(null);
+  let analyticsOpen = $state(false);
+  let showAllUsage = $state(false);
 
   const CHART_COLORS = [
     "rgba(59,130,246,0.75)",
@@ -218,53 +217,6 @@
   function kainColor(kainId: string, index: number): string {
     return stokList.find((kain) => kain.id === kainId)?.kode_hex_warna ?? CHART_COLORS[index % CHART_COLORS.length];
   }
-
-  $effect(() => {
-    const canvas = chartCanvas;
-    const data = kainUsageData;
-    if (!canvas || data.length === 0) return;
-
-    const chart = new Chart(canvas, {
-      type: "bar",
-      data: {
-        labels: data.map(([, v]) => `${v.nama}`),
-        datasets: [
-          {
-            data: data.map(([, v]) => v.total),
-            backgroundColor: data.map(([kainId], i) => kainColor(kainId, i)),
-            borderColor: data.map(([kainId], i) => kainColor(kainId, i)),
-            borderWidth: 1,
-            borderRadius: 4,
-          },
-        ],
-      },
-      options: {
-        indexAxis: "y",
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: (ctx) =>
-                ` ${Number(ctx.raw).toLocaleString("id-ID")} ${data[ctx.dataIndex]?.[1]?.satuan ?? ""}`,
-            },
-          },
-        },
-        scales: {
-          x: {
-            beginAtZero: true,
-            ticks: { font: { size: 11 } },
-          },
-          y: {
-            ticks: { font: { size: 12 } },
-          },
-        },
-      },
-    });
-
-    return () => chart.destroy();
-  });
 
   async function loadAnalytics() {
     if (!analyticsFromStr || !analyticsToStr) return;
@@ -707,12 +659,16 @@
     }
   }
 
+  async function toggleAnalytics() {
+    analyticsOpen = !analyticsOpen;
+    if (analyticsOpen && analyticsBatches.length === 0) await loadAnalytics();
+  }
+
   async function refreshPage() {
     if (refreshInProgress) return;
     refreshInProgress = true;
     try {
       await load();
-      await loadAnalytics();
     } finally {
       refreshInProgress = false;
     }
@@ -828,166 +784,79 @@
   />
 </div>
 
-<!-- ── Analytics Section ─────────────────────────────────────── -->
+<!-- ── Pemakaian Kain (ringkas, dibuka bila perlu) ───────────── -->
 {#if stokList.length > 0}
-<div
-  class="mb-5 overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
->
-  <!-- Header + date range -->
-  <div
-    class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4"
-  >
+<div class="mb-5 overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+  <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
     <div>
-      <h2 class="text-sm font-semibold text-gray-800">Analitik Pemakaian Kain</h2>
-      <p class="text-xs text-gray-400">
-        Kain yang terpakai saat order produksi dibuat (bukan dari potongan)
-      </p>
+      <h2 class="text-sm font-semibold text-gray-800">Pemakaian Kain</h2>
+      <p class="text-xs text-gray-500">Kain apa yang paling banyak dipakai untuk order produksi.</p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <input
-        type="date"
-        bind:value={analyticsFromStr}
-        class="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 focus:outline-none"
-      />
-      <span class="text-xs text-gray-400">s/d</span>
-      <input
-        type="date"
-        bind:value={analyticsToStr}
-        class="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 focus:outline-none"
-      />
-      <Button size="sm" onclick={loadAnalytics} disabled={analyticsLoading}>
-        {#if analyticsLoading}
-          <svg
-            class="h-3.5 w-3.5 animate-spin"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke-width="2"
-            stroke="currentColor"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"
-            />
-          </svg>
-          Memuat...
-        {:else}
-          Tampilkan
-        {/if}
-      </Button>
-    </div>
+    <Button size="sm" variant="outline" onclick={toggleAnalytics}>
+      {analyticsOpen ? "Tutup" : "Lihat pemakaian"}
+    </Button>
   </div>
 
-  <!-- Content -->
-  {#if analyticsLoading}
-    <div class="flex items-center justify-center py-12">
-      <svg
-        class="h-6 w-6 animate-spin text-gray-300"
-        xmlns="http://www.w3.org/2000/svg"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke-width="2"
-        stroke="currentColor"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"
-        />
-      </svg>
-    </div>
-  {:else if kainUsageData.length === 0}
-    <div class="flex flex-col items-center justify-center gap-2 py-12">
-      <p class="text-sm text-gray-400">Tidak ada data pemakaian kain pada periode ini</p>
-    </div>
-  {:else}
-    <div class="p-5">
-      <!-- Summary total -->
-      <div class="mb-4 flex flex-wrap gap-3">
-        {#each kainUsageData as [kainId, usage], i}
-          <div
-            class="flex items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2"
-          >
-            <span
-              class="inline-block h-3 w-3 shrink-0 rounded-full"
-              style="background-color: {kainColor(kainId, i)}"
-            ></span>
-            <span class="text-xs text-gray-600">{usage.nama}</span>
-            <span class="text-xs font-semibold text-gray-800">
-              {usage.total.toLocaleString("id-ID")}
-              <span class="font-normal text-gray-400">{usage.satuan}</span>
-            </span>
-          </div>
-        {/each}
+  {#if analyticsOpen}
+    <div class="border-t border-gray-100 px-5 py-4">
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <input type="date" bind:value={analyticsFromStr} class="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 focus:outline-none" />
+        <span class="text-xs text-gray-500">s/d</span>
+        <input type="date" bind:value={analyticsToStr} class="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 focus:outline-none" />
+        <Button size="sm" onclick={loadAnalytics} disabled={analyticsLoading}>
+          {analyticsLoading ? "Memuat..." : "Tampilkan"}
+        </Button>
       </div>
 
-      <!-- Chart -->
-      <div
-        class="w-full"
-        style="height: {Math.max(160, kainUsageData.length * 48)}px"
-      >
-        <canvas bind:this={chartCanvas}></canvas>
-      </div>
-
-      <!-- Model breakdown per kain -->
-      {#if kainUsageData.some(([, v]) => v.models.length > 0)}
-        <div class="mt-5">
-          <p class="mb-3 text-xs font-medium uppercase tracking-wider text-gray-400">
-            Model pengguna per jenis kain
-          </p>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {#each kainUsageData as [kainId, usage], i}
-              <div
-                class="rounded-xl border border-gray-100 p-4"
-                style="border-left: 3px solid {kainColor(kainId, i)}"
-              >
-                <p class="mb-2 text-sm font-semibold text-gray-800">
-                  {usage.nama}
-                  <span class="ml-1 text-xs font-normal text-gray-400"
-                    >({usage.satuan})</span
-                  >
-                </p>
-                {#if usage.models.length === 0}
-                  <p class="text-xs text-gray-400">Tidak ada data model</p>
-                {:else}
-                  <div class="space-y-1.5">
+      {#if analyticsLoading}
+        <p class="py-6 text-center text-sm text-gray-500">Memuat data pemakaian...</p>
+      {:else if kainUsageData.length === 0}
+        <p class="py-6 text-center text-sm text-gray-500">Tidak ada pemakaian kain pada periode ini.</p>
+      {:else}
+        {@const tampil = showAllUsage ? kainUsageData : kainUsageData.slice(0, 5)}
+        {@const maks = kainUsageData[0][1].total || 1}
+        <ul class="space-y-3">
+          {#each tampil as [kainId, usage], i}
+            <li>
+              <details class="group">
+                <summary class="cursor-pointer list-none">
+                  <div class="mb-1 flex items-center justify-between gap-3 text-sm">
+                    <span class="flex min-w-0 items-center gap-2">
+                      <span class="inline-block h-3 w-3 shrink-0 rounded-full border border-gray-200" style="background-color: {kainColor(kainId, i)}"></span>
+                      <span class="truncate font-medium text-gray-800">{usage.nama}</span>
+                    </span>
+                    <span class="shrink-0 font-semibold text-gray-800">
+                      {usage.total.toLocaleString("id-ID")} <span class="font-normal text-gray-500">{usage.satuan}</span>
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
+                    <div class="h-full rounded-full" style="width: {Math.max(2, Math.round((usage.total / maks) * 100))}%; background-color: {kainColor(kainId, i)}"></div>
+                  </div>
+                </summary>
+                {#if usage.models.length > 0}
+                  <ul class="mt-2 space-y-1 pl-5 text-xs text-gray-600">
                     {#each usage.models.slice(0, 5) as model}
-                      {@const pct = Math.round((model.total / usage.total) * 100)}
-                      <div>
-                        <div class="mb-0.5 flex items-center justify-between">
-                          <span
-                            class="max-w-[70%] truncate text-xs text-gray-600"
-                            title={model.nama}>{model.nama}</span
-                          >
-                          <span class="text-xs font-medium text-gray-700">
-                            {model.total.toLocaleString("id-ID")}
-                            <span class="font-normal text-gray-400"
-                              >{usage.satuan}</span
-                            >
-                          </span>
-                        </div>
-                        <div
-                          class="h-1.5 w-full overflow-hidden rounded-full bg-gray-100"
-                        >
-                          <div
-                            class="h-full rounded-full"
-                            style="width: {pct}%; background-color: {kainColor(kainId, i)}"
-                          ></div>
-                        </div>
-                      </div>
+                      <li class="flex justify-between gap-3">
+                        <span class="truncate">{model.nama}</span>
+                        <span>{model.total.toLocaleString("id-ID")} {usage.satuan}</span>
+                      </li>
                     {/each}
                     {#if usage.models.length > 5}
-                      <p class="text-xs text-gray-400">
-                        +{usage.models.length - 5} model lainnya
-                      </p>
+                      <li class="text-gray-500">+{usage.models.length - 5} model lainnya</li>
                     {/if}
-                  </div>
+                  </ul>
                 {/if}
-              </div>
-            {/each}
+              </details>
+            </li>
+          {/each}
+        </ul>
+        {#if kainUsageData.length > 5}
+          <div class="mt-4">
+            <Button size="sm" variant="ghost" onclick={() => (showAllUsage = !showAllUsage)}>
+              {showAllUsage ? "Tampilkan 5 teratas" : `Lihat semua (${kainUsageData.length} jenis)`}
+            </Button>
           </div>
-        </div>
+        {/if}
       {/if}
     </div>
   {/if}

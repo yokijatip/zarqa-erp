@@ -317,7 +317,7 @@
     </Dialog.Header>
 
     {#if riwayat}
-      <div class="max-h-[60vh] space-y-4 overflow-y-auto">
+      <div class="space-y-4">
         <div class="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
           <p class="text-sm font-medium text-gray-800">{riwayat.tujuan}</p>
           {#if riwayat.nama_reseller}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { getPenggajianPeriode, getPembayaranGajiPeriode, type PembayaranGajiRecord } from "$lib/firebase/penggajian";
   import { getKaryawanList, ROLE_LABEL, tipeKaryawanLabel } from "$lib/firebase/karyawan";
   import { isKaryawanManager } from "$lib/stores/auth.store";
@@ -93,21 +94,20 @@
       const { jsPDF } = await import("jspdf");
       const autoTable = (await import("jspdf-autotable")).default;
       const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      doc.setFontSize(16);
-      doc.text("Zarqa - Laporan Gaji", 14, 16);
-      doc.setFontSize(10);
-      doc.text(`Periode: ${dateRange ? `${formatDate(dateRange.start)} - ${formatDate(dateRange.end)}` : "Semua data"}`, 14, 23);
+      const kopY = kopDokumen(doc, {
+        judul: "Laporan Gaji Karyawan",
+        keterangan: [`Periode ${dateRange ? `${formatDate(dateRange.start)} - ${formatDate(dateRange.end)}` : "Semua data"}`],
+      });
       autoTable(doc, {
-        startY: 30,
+        ...temaTabel(),
+        startY: kopY,
         head: [["Nama", "Divisi", "PCS", "Periode Pembayaran", "Total Dibayar", "Status"]],
         body: reportRows.map((row) => {
           const payment = paymentFor(row.uid);
           return [row.nama, row.jabatan, row.tipe, `${row.total_pcs} pcs`, payment ? `${formatDate(payment.periode_start)} - ${formatDate(payment.periode_end)}` : "-", payment ? rupiah(payment.total_gaji) : rupiah(row.gaji_pokok), payment ? "Sudah Dibayar" : "Belum Dibayar"];
         }),
-        theme: "grid",
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [17, 24, 39] },
       });
+      footerHalaman(doc);
       doc.save(`laporan-gaji-${new Date().toISOString().slice(0, 10)}.pdf`);
     } finally {
       exporting = false;

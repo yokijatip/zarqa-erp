@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { page } from "$app/stores";
   import { isKaryawanManager } from "$lib/stores/auth.store";
   import {
@@ -137,14 +138,16 @@
       const { jsPDF } = await import("jspdf");
       const autoTable = (await import("jspdf-autotable")).default;
       const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      doc.setFontSize(16);
-      doc.text("Zarqa - Riwayat Penggajian", 14, 16);
-      doc.setFontSize(10);
-      doc.text(`Karyawan: ${karyawan.name}`, 14, 23);
-      doc.text(`Email: ${karyawan.email}`, 14, 29);
-      doc.text(`Tipe: ${isProductionEmployee ? "Karyawan Produksi" : "Karyawan Reguler"}`, 14, 35);
+      const kopY = kopDokumen(doc, {
+        judul: "Riwayat Penggajian",
+        keterangan: [
+          `${karyawan.name}  ·  ${isProductionEmployee ? "Karyawan Produksi" : "Karyawan Reguler"}`,
+          karyawan.email,
+        ],
+      });
       autoTable(doc, {
-        startY: 42,
+        ...temaTabel(),
+        startY: kopY,
         head: [["Periode", "Total PCS", "Total Gaji", "Diproses"]],
         body: payments.map((payment) => [
           paymentPeriod(payment),
@@ -152,9 +155,8 @@
           rupiah(payment.total_gaji),
           formatDate(payment.created_at),
         ]),
-        styles: { fontSize: 9 },
-        headStyles: { fillColor: [15, 23, 42] },
       });
+      footerHalaman(doc);
       doc.save(`riwayat-penggajian-${karyawan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`);
     } finally {
       exportingPayroll = false;

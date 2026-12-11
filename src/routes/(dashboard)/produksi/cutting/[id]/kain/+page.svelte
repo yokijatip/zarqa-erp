@@ -86,12 +86,12 @@
         const yard = Number(kain.jumlah_dipakai) || 0;
         const rasio = Number(kain.yard_per_pcs) || 0;
         if (yard <= 0 || rasio <= 0) return null;
-        const pcs = Math.floor(yard / rasio);
+        const pcs = Math.floor(yard / rasio + 1e-9);
         return {
           index,
           nama: kain.nama_kain || kain.jenis_kain || `Kain #${index + 1}`,
           pcs,
-          sisa: yard - pcs * rasio,
+          sisa: Math.max(0, yard - pcs * rasio),
         };
       })
       .filter(Boolean) as Array<{ index: number; nama: string; pcs: number; sisa: number }>,

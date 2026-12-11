@@ -30,6 +30,8 @@
   let errorMsg = $state<string | null>(null);
   let successMsg = $state<string | null>(null);
   let searchQuery = $state("");
+  let filterRole = $state("semua");
+  let batasTampil = $state(15);
   let filterTipe = $state<"semua" | "permanent" | "temporary">("semua");
 
   // Dialog state
@@ -77,6 +79,7 @@
   // ── Derived ────────────────────────────────────────────────────────
   let filteredList = $derived.by(() => {
     let list = karyawanList;
+    if (filterRole !== "semua") list = list.filter((k) => k.role === filterRole);
     if (filterTipe !== "semua")
       list = list.filter((k) => k.tipe_akun === filterTipe);
     if (searchQuery.trim()) {
@@ -170,10 +173,12 @@
 
   function setSearch(value: string) {
     searchQuery = value;
+    batasTampil = 15;
   }
 
   function setFilter(value: "semua" | "permanent" | "temporary") {
     filterTipe = value;
+    batasTampil = 15;
   }
 
   // ── Dialog helpers ──────────────────────────────────────────────────
@@ -451,6 +456,19 @@
       {/each}
     </div>
 
+    <div class="flex items-center gap-1.5">
+      <span class="text-xs text-gray-500">Jabatan:</span>
+      <Select.Root type="single" value={filterRole} onValueChange={(v) => { filterRole = v ?? "semua"; batasTampil = 15; }}>
+        <Select.Trigger class="h-8 w-44">{filterRole === "semua" ? "Semua jabatan" : (ROLE_LABEL[filterRole as keyof typeof ROLE_LABEL] ?? filterRole)}</Select.Trigger>
+        <Select.Content class="max-h-72">
+          <Select.Item value="semua">Semua jabatan</Select.Item>
+          {#each [...new Set(karyawanList.map((k) => k.role))] as role}
+            <Select.Item value={role}>{ROLE_LABEL[role] ?? role}</Select.Item>
+          {/each}
+        </Select.Content>
+      </Select.Root>
+    </div>
+
     <Button variant="outline" size="sm" onclick={() => load()} class="ml-auto">
       <svg
         class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}"
@@ -547,7 +565,7 @@
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {#each filteredList as k}
+          {#each filteredList.slice(0, batasTampil) as k}
             {@const expired = isExpired(k.tanggal_expired)}
             <Table.Row>
               <Table.Cell>
@@ -667,9 +685,12 @@
       <div
         class="flex items-center justify-between border-t border-gray-100 bg-gray-50 px-5 py-3"
       >
-        <p class="text-xs text-gray-400">
-          Menampilkan {filteredList.length} karyawan
+        <p class="text-xs text-gray-500">
+          Menampilkan {Math.min(batasTampil, filteredList.length)} dari {filteredList.length} karyawan
         </p>
+        {#if filteredList.length > batasTampil}
+          <Button variant="outline" size="sm" onclick={() => (batasTampil += 15)}>Tampilkan 15 lagi</Button>
+        {/if}
       </div>
     {/if}
   </div>

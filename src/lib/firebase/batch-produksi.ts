@@ -2,7 +2,7 @@
 import {
   collection, doc, getDocs, getDoc,
   updateDoc, deleteDoc, serverTimestamp,
-  runTransaction, Timestamp,
+  runTransaction, writeBatch, Timestamp,
   query, orderBy, where, onSnapshot,
   type DocumentData,
   type DocumentSnapshot,
@@ -14,6 +14,7 @@ import { getCursorPage, type FirestoreCursor, type CursorPage } from './paginati
 import { createRejectItemsInTransaction } from './reject-items';
 import { appendSumberProduksiLot } from './barang-jadi';
 import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi, type SumberProduksi } from '$lib/types';
+import { pilihDokumenStok } from './stok-util';
 
 const COL = 'batch_produksi';
 
@@ -222,6 +223,19 @@ function stokKainRiwayatPayload(
 
 // Buat order produksi baru. Jika kain/detail pcs belum lengkap, batch masuk
 // PENDING_KAIN dulu dan stok kain belum dipotong.
+// Kain yang sama bisa terpilih dua kali di form. Gabungkan per kain_id supaya
+// stok hanya dikurangi sekali dengan total yang benar (bukan dua pembacaan
+// stok yang sama dalam satu transaksi).
+function gabungkanKainDigunakan(list: KainDigunakan[]): KainDigunakan[] {
+  const map = new Map<string, KainDigunakan>();
+  for (const kain of list) {
+    const ada = map.get(kain.kain_id);
+    if (ada) ada.jumlah_dipakai = (ada.jumlah_dipakai ?? 0) + (kain.jumlah_dipakai ?? 0);
+    else map.set(kain.kain_id, { ...kain });
+  }
+  return [...map.values()];
+}
+
 export async function createBatchProduksi(
   data: BatchProduksiInput,
   dibuatOlehUid: string
@@ -237,7 +251,7 @@ export async function createBatchProduksi(
   }
   if (totalPcs <= 0) throw new Error('Jumlah pcs harus lebih dari 0');
   const ref = doc(collection(db, COL));
-  const kainList = (data.kain_digunakan ?? []).filter((kain) => (kain.jumlah_dipakai ?? 0) > 0);
+  const kainList = gabungkanKainDigunakan((data.kain_digunakan ?? []).filter((kain) => (kain.jumlah_dipakai ?? 0) > 0));
   const siapCutting = totalPcs > 0 && kainList.length > 0;
 
   await runTransaction(db, async (transaction) => {
@@ -305,7 +319,7 @@ export async function lengkapiKainBatchCutting(
   const riwayatRef = doc(collection(db, COL, batchId, 'riwayat_proses'));
   const normalizedDetailUkuran = normalizeDetailUkuran(detailUkuran);
   const totalPcs = totalDetailUkuran(normalizedDetailUkuran);
-  const kainList = kainDigunakan.filter((kain) => kain.kain_id && (kain.jumlah_dipakai ?? 0) > 0);
+  const kainList = gabungkanKainDigunakan(kainDigunakan.filter((kain) => kain.kain_id && (kain.jumlah_dipakai ?? 0) > 0));
 
   if (totalPcs <= 0) throw new Error('Estimasi pcs harus lebih dari 0');
   if (kainList.length === 0) throw new Error('Isi minimal satu kain yang dipakai');
@@ -431,8 +445,10 @@ async function createBatchHijabDariPotongan(
     }
 
     const { consumed, remaining } = consumeSumberCuttingLots(stok.sumber_cutting, totalPcs);
+    // Sumber cutting HANYA dari lot yang benar-benar dikonsumsi FIFO di sini.
+    // sumber_cutting kiriman client diabaikan (berisi seluruh kontributor pool
+    // dengan jumlah penuh, sehingga dulu terduplikasi & membengkak).
     const sumberCutting = [
-      ...(data.sumber_cutting ?? []),
       ...consumed.map((lot) => {
         const { ukuran: _ukuran, ...lotTanpaUkuran } = lot;
         return lotTanpaUkuran;
@@ -458,7 +474,7 @@ async function createBatchHijabDariPotongan(
       pcs_saat_ini: totalPcs,
       status: 'CUTTING_DONE' as StatusBatch,
       dari_potongan: true,
-      ...(sumberCutting.length > 0 ? { sumber_cutting: sumberCutting } : {}),
+      sumber_cutting: sumberCutting,
       dibuat_oleh: dibuatOlehUid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -486,7 +502,7 @@ export async function createBatchDariPotongan(
       : query(collection(db, 'stok_potongan'), where('model_id', '==', data.model_id), where('ukuran', 'in', ukuranAliases(du.ukuran)));
     const snap = await getDocs(q);
     if (snap.empty) throw new Error(`Stok potongan ukuran ${du.ukuran} tidak ditemukan`);
-    stokPotonganRefs.set(du.ukuran, snap.docs[0].ref);
+    stokPotonganRefs.set(du.ukuran, pilihDokumenStok(snap.docs).ref);
   }
 
   const ref = doc(collection(db, COL));
@@ -527,7 +543,8 @@ export async function createBatchDariPotongan(
       });
     }
 
-    const sumberCutting = [...(data.sumber_cutting ?? []), ...sumberCuttingBaru];
+    // Hanya lot hasil konsumsi FIFO; sumber_cutting kiriman client diabaikan.
+    const sumberCutting = [...sumberCuttingBaru];
     const firstCuttingWorker = sumberCutting.find((source) => source.penugasan?.cutting)?.penugasan?.cutting;
 
     transaction.set(ref, {
@@ -537,7 +554,7 @@ export async function createBatchDariPotongan(
       pcs_saat_ini: totalPcs,
       status: 'CUTTING_DONE' as StatusBatch,
       dari_potongan: true,
-      ...(sumberCutting.length > 0 ? { sumber_cutting: sumberCutting } : {}),
+      sumber_cutting: sumberCutting,
       ...(firstCuttingWorker
         ? { penugasan: { ...data.penugasan, cutting: data.penugasan?.cutting ?? firstCuttingWorker } }
         : {}),
@@ -1058,7 +1075,7 @@ export async function sinkronStokPotonganBatch(batchId: string): Promise<void> {
     const snap = await getDocs(q);
     const ref = snap.empty
       ? doc(db, 'stok_potongan', buildStokPotonganDocId(batch.model_id, item.ukuran, batch.nama_warna))
-      : snap.docs[0].ref;
+      : pilihDokumenStok(snap.docs).ref;
     stokRefs.set(item.ukuran, ref);
   }
 
@@ -1295,7 +1312,7 @@ export async function recordSteamPartialProgress(
     const snap = await getDocs(q);
     const ref = snap.empty
       ? doc(db, 'stok_barang_jadi', buildStokBarangJadiDocId(batch.model_id, item.ukuran, batch.nama_warna))
-      : snap.docs[0].ref;
+      : pilihDokumenStok(snap.docs).ref;
     stokBarangJadiRefs.set(item.ukuran, ref);
   }
 
@@ -1577,7 +1594,7 @@ export async function completeBatchProduksi(
     const snap = await getDocs(q);
     const ref = snap.empty
       ? doc(db, 'stok_barang_jadi', buildStokBarangJadiDocId(batch.model_id, item.ukuran, batch.nama_warna))
-      : snap.docs[0].ref;
+      : pilihDokumenStok(snap.docs).ref;
     stokBarangJadiRefs.set(item.ukuran, ref);
   }
 
@@ -1744,6 +1761,27 @@ export async function getRiwayatBatchPage(
 // Hanya boleh untuk batch yang belum COMPLETED
 export async function deleteBatchProduksi(batchId: string): Promise<void> {
   const batchRef = doc(db, COL, batchId);
+
+  // Batch jahit yang dibuat dari stok potongan dan belum dikerjakan: potongan
+  // dikembalikan ke stok. Dokumen stok dicari dulu (query tidak bisa di dalam transaksi).
+  const batchAwal = await getBatchById(batchId);
+  const potonganRefs = new Map<string, ReturnType<typeof doc>>();
+  const kembalikanPotongan = Boolean(batchAwal?.dari_potongan) && batchAwal?.status === 'CUTTING_DONE';
+  if (batchAwal && kembalikanPotongan) {
+    for (const du of normalizeDetailUkuran(batchAwal.detail_ukuran)) {
+      const q = batchAwal.nama_warna
+        ? query(collection(db, 'stok_potongan'), where('model_id', '==', batchAwal.model_id), where('ukuran', 'in', ukuranAliases(du.ukuran)), where('nama_warna', '==', batchAwal.nama_warna))
+        : query(collection(db, 'stok_potongan'), where('model_id', '==', batchAwal.model_id), where('ukuran', 'in', ukuranAliases(du.ukuran)));
+      const snap = await getDocs(q);
+      potonganRefs.set(
+        du.ukuran,
+        snap.empty
+          ? doc(db, 'stok_potongan', buildStokPotonganDocId(batchAwal.model_id, du.ukuran, batchAwal.nama_warna))
+          : pilihDokumenStok(snap.docs).ref,
+      );
+    }
+  }
+
   await runTransaction(db, async (transaction) => {
     const batchSnap = await transaction.get(batchRef);
     if (!batchSnap.exists()) throw new Error('Batch tidak ditemukan');
@@ -1757,8 +1795,9 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
     const shouldReturnKain = !batch.dari_potongan
       && (batch.stok_kain_dipotong || STATUSES_KAIN_SUDAH_DIPOTONG.has(batch.status));
     if (shouldReturnKain) {
+      // Gabungkan per kain_id: kain ganda tidak boleh membaca stok yang sama dua kali.
       const kainSnapshots = await Promise.all(
-        batch.kain_digunakan.map(async (kain) => {
+        gabungkanKainDigunakan(batch.kain_digunakan).map(async (kain) => {
           const kainRef = doc(db, 'stok_kain', kain.kain_id);
           const kainSnap = await transaction.get(kainRef);
           return { kain, kainRef, kainSnap };
@@ -1774,16 +1813,68 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
           stok_terpakai: Math.max(0, stok.stok_terpakai - kain.jumlah_dipakai),
           updatedAt: serverTimestamp(),
         });
+        // Pengembalian kain harus tercatat di riwayat supaya saldo kain tetap bisa ditelusuri.
+        transaction.set(doc(collection(db, 'stok_kain', kain.kain_id, 'riwayat')), {
+          tipe: 'restock',
+          jumlah: kain.jumlah_dipakai,
+          stok_sebelum: stok.stok_tersedia,
+          stok_sesudah: stok.stok_tersedia + kain.jumlah_dipakai,
+          catatan: `Dikembalikan: batch ${batch.nama_model}${batch.nama_warna ? ` (${batch.nama_warna})` : ''} dibatalkan`,
+          batch_id: batchId,
+          model_id: batch.model_id,
+          nama_model: batch.nama_model,
+          ...(batch.nama_warna ? { nama_warna: batch.nama_warna } : {}),
+          timestamp: serverTimestamp(),
+        });
+      }
+    }
+
+    if (batch.dari_potongan && batch.status === 'CUTTING_DONE') {
+      const detail = normalizeDetailUkuran(batch.detail_ukuran);
+      const potonganSnaps = await Promise.all(
+        detail.map(async (du) => {
+          const stokRef = potonganRefs.get(du.ukuran);
+          const stokSnap = stokRef ? await transaction.get(stokRef) : null;
+          return { du, stokRef, stokSnap };
+        }),
+      );
+      for (const { du, stokRef, stokSnap } of potonganSnaps) {
+        if (!stokRef) continue;
+        const lots = (batch.sumber_cutting ?? []).filter((lot) => canonicalUkuran(lot.ukuran ?? du.ukuran) === canonicalUkuran(du.ukuran));
+        if (stokSnap?.exists()) {
+          const stok = stokSnap.data() as { stok_tersedia: number; total_terpakai?: number; sumber_cutting?: SumberCutting[] };
+          transaction.update(stokRef, {
+            stok_tersedia: stok.stok_tersedia + du.jumlah_pcs,
+            total_terpakai: Math.max(0, (stok.total_terpakai ?? 0) - du.jumlah_pcs),
+            sumber_cutting: [...(stok.sumber_cutting ?? []), ...lots],
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          transaction.set(stokRef, {
+            model_id: batch.model_id,
+            nama_model: batch.nama_model,
+            ...(batch.nama_warna ? { nama_warna: batch.nama_warna } : {}),
+            ...(batch.kode_hex_warna ? { kode_hex_warna: batch.kode_hex_warna } : {}),
+            ukuran: canonicalUkuran(du.ukuran),
+            stok_tersedia: du.jumlah_pcs,
+            total_masuk: du.jumlah_pcs,
+            total_terpakai: 0,
+            sumber_cutting: lots,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     }
 
     transaction.delete(batchRef);
   });
 
-  // Hapus semua riwayat_proses di sub-koleksi
+  // Hapus semua riwayat_proses di sub-koleksi (per 400 dokumen agar muat satu batch tulis)
   const riwayatSnap = await getDocs(collection(db, COL, batchId, 'riwayat_proses'));
-  for (const d of riwayatSnap.docs) {
-    await deleteDoc(doc(db, COL, batchId, 'riwayat_proses', d.id));
+  for (let i = 0; i < riwayatSnap.docs.length; i += 400) {
+    const tulis = writeBatch(db);
+    for (const d of riwayatSnap.docs.slice(i, i + 400)) tulis.delete(d.ref);
+    await tulis.commit();
   }
 }
 
@@ -1862,6 +1953,23 @@ export async function editKuantitasBatch(
             : kain.stok_terpakai + Math.abs(selisih),
           updatedAt: serverTimestamp(),
         });
+        if (selisih !== 0) {
+          const stokBaru = selisih > 0 ? kain.stok_tersedia + selisih : kain.stok_tersedia - Math.abs(selisih);
+          transaction.set(doc(collection(db, 'stok_kain', entry.kainRef.id, 'riwayat')), {
+            tipe: selisih > 0 ? 'restock' : 'pemakaian_produksi',
+            jumlah: Math.abs(selisih),
+            stok_sebelum: kain.stok_tersedia,
+            stok_sesudah: stokBaru,
+            catatan: selisih > 0
+              ? `Dikembalikan: jumlah batch ${currentBatch.nama_model} dikurangi`
+              : `Tambahan kain: jumlah batch ${currentBatch.nama_model} dinaikkan`,
+            batch_id: batchId,
+            model_id: currentBatch.model_id,
+            nama_model: currentBatch.nama_model,
+            ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
+            timestamp: serverTimestamp(),
+          });
+        }
       }
     }
 

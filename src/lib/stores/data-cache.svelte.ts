@@ -13,7 +13,9 @@
 
 import { getBatchList } from '$lib/firebase/batch-produksi';
 import { getStokKainList } from '$lib/firebase/stok-kain';
-import { getStokBarangJadi, getRiwayatBarangKeluar } from '$lib/firebase/barang-jadi';
+import { getStokBarangJadi, getRiwayatBarangKeluar, getRiwayatBarangKeluarByPeriod } from '$lib/firebase/barang-jadi';
+import { getTransaksiKeuangan, getAsetPerusahaan, getSaldoAwalKeuangan, getTutupBukuTahunanList } from '$lib/firebase/keuangan';
+import { getPembayaranGajiPeriode } from '$lib/firebase/penggajian';
 import { getModelBajuList } from '$lib/firebase/model-baju';
 import { getWarnaList } from '$lib/firebase/warna';
 import { getMasterKainList } from '$lib/firebase/master-kain';
@@ -113,6 +115,35 @@ export const stokHijabCache = createCache<StokHijab[]>(getStokHijabList, 300);
 /** Master model hijab â€” stale setelah 10 menit */
 export const modelHijabCache = createCache<ModelHijab[]>(() => getModelHijabList(false), 600);
 
+// ── Data keuangan (dipakai bersama Dashboard & Keuangan) ─────────────────────
+// Satu kali baca untuk semua waktu; filter periode dilakukan di browser, jadi
+// ganti periode / pindah halaman tidak membaca Firestore lagi.
+
+/** Seluruh barang keluar (semua waktu) */
+export const kasKeluarCache = createCache(() => getRiwayatBarangKeluarByPeriod(null), 300);
+export const kasTransaksiCache = createCache(() => getTransaksiKeuangan(null), 300);
+export const kasGajiCache = createCache(() => getPembayaranGajiPeriode(null), 300);
+export const asetCache = createCache(getAsetPerusahaan, 600);
+export const saldoAwalCache = createCache(getSaldoAwalKeuangan, 600);
+export const tutupBukuCache = createCache(getTutupBukuTahunanList, 600);
+
+/** Setelah mutasi keuangan (transaksi, aset, gaji, saldo awal, tutup buku) */
+export function invalidateKeuanganCaches(): void {
+  kasKeluarCache.invalidate();
+  kasTransaksiCache.invalidate();
+  kasGajiCache.invalidate();
+  asetCache.invalidate();
+  saldoAwalCache.invalidate();
+  tutupBukuCache.invalidate();
+}
+
+/** Setelah barang keluar dicatat/dibatal/diretur: stok jadi + riwayat + buku kas penjualan */
+export function invalidateStokKeluar(): void {
+  barangJadiCache.invalidate();
+  barangKeluarCache.invalidate();
+  kasKeluarCache.invalidate();
+}
+
 // ── Helper: invalidate semua sekaligus (misal setelah mutasi besar) ──────────
 
 export function invalidateAllCaches(): void {
@@ -127,4 +158,5 @@ export function invalidateAllCaches(): void {
   stokPotonganCache.invalidate();
   stokHijabCache.invalidate();
   modelHijabCache.invalidate();
+  invalidateKeuanganCaches();
 }

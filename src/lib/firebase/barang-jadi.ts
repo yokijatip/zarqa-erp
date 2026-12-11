@@ -9,6 +9,7 @@ import { getCursorPage, type FirestoreCursor, type CursorPage } from './paginati
 import { canonicalUkuran, ukuranAliases, getStokHijabIdUntukWarna, resolveStokHijabIdUntukWarna, type StokBarangJadi, type BarangKeluar, type BarangKeluarInput, type RiwayatBarangJadi, type TipeRiwayatBarangJadi, type SumberProduksi, type BatchProduksi, type BarangKeluarItem, type DetailKeluar, type StokHijab, type KomponenVarianPenjualan, type ModelBaju, type ModelHijab } from '$lib/types';
 import { DEFAULT_KANAL_PENJUALAN, adminFeeForChannel, channelIdForName, getKanalPenjualan, netSalesValue } from './penjualan';
 import { hargaJualKanalUntukUkuran, hargaJualVarianKanalUntukUkuran, modeHargaVarian } from '$lib/sales/penjualan';
+import { pilihDokumenStok } from './stok-util';
 
 const COL_RIWAYAT = 'riwayat_barang_jadi';
 
@@ -411,7 +412,7 @@ export async function tambahStokBarangJadi(
     const snap = await getDocs(q);
     const ref = snap.empty
       ? doc(db, COL_JADI, buildBarangJadiDocId(modelId, ukuran, warna?.nama_warna))
-      : snap.docs[0].ref;
+      : pilihDokumenStok(snap.docs).ref;
 
     await runTransaction(db, async (transaction) => {
       const existingSnap = await transaction.get(ref);
@@ -514,7 +515,7 @@ export async function catatBarangKeluar(
         : query(collection(db, COL_JADI), where('model_id', '==', stockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)));
       const snap = await getDocs(q);
       if (snap.empty) throw new Error(`Stok ${item.nama_model} ukuran ${detail.ukuran} tidak ditemukan`);
-      stokRefs.set(`${stockModelId}|${item.nama_warna ?? ''}|${detail.ukuran}`, snap.docs[0].ref);
+      stokRefs.set(`${stockModelId}|${item.nama_warna ?? ''}|${detail.ukuran}`, pilihDokumenStok(snap.docs).ref);
     }
   }
 
@@ -1071,7 +1072,7 @@ export async function prosesPendingBarangKeluar(
       : query(collection(db, COL_JADI), where('model_id', '==', pendingStockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      stokRefs.set(`${pendingStockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, snap.docs[0].ref);
+      stokRefs.set(`${pendingStockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, pilihDokumenStok(snap.docs).ref);
     }
   }
   const hijabComponents = managedHijabComponents(target);
@@ -1314,7 +1315,7 @@ export async function batalBarangKeluar(
         ? query(collection(db, COL_JADI), where('model_id', '==', stockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)), where('nama_warna', '==', item.nama_warna))
         : query(collection(db, COL_JADI), where('model_id', '==', stockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)));
       const snap = await getDocs(q);
-      if (!snap.empty) stokRefs.set(`${stockModelId}|${item.nama_warna ?? ''}|${detail.ukuran}`, snap.docs[0].ref);
+      if (!snap.empty) stokRefs.set(`${stockModelId}|${item.nama_warna ?? ''}|${detail.ukuran}`, pilihDokumenStok(snap.docs).ref);
     }
   }
   const hijabUsage = aggregateHijabUsage(keluarItems);
@@ -1427,7 +1428,7 @@ export async function batalItemBarangKeluar(
         ? query(collection(db, COL_JADI), where('model_id', '==', stockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)), where('nama_warna', '==', target.nama_warna))
         : query(collection(db, COL_JADI), where('model_id', '==', stockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)));
       const snap = await getDocs(q);
-      if (!snap.empty) stokRefs.set(`${stockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, snap.docs[0].ref);
+      if (!snap.empty) stokRefs.set(`${stockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, pilihDokumenStok(snap.docs).ref);
     }
   }
   const hijabUsage = target.status === 'pending' ? [] : aggregateHijabUsage([target]);
@@ -1593,7 +1594,7 @@ export async function returBarangKeluarItem(
       : query(collection(db, COL_JADI), where('model_id', '==', returnStockModelId), where('ukuran', 'in', ukuranAliases(detail.ukuran)));
     const snap = await getDocs(q);
     if (snap.empty) throw new Error(`Stok ${target.nama_model} ukuran ${detail.ukuran} tidak ditemukan`);
-    stokRefs.set(`${returnStockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, snap.docs[0].ref);
+    stokRefs.set(`${returnStockModelId}|${target.nama_warna ?? ''}|${detail.ukuran}`, pilihDokumenStok(snap.docs).ref);
   }
   const totalReturPcs = normalized.reduce((sum, item) => sum + item.jumlah_pcs, 0);
   const hijabUsage = aggregateHijabUsage([{ ...target, total_pcs: totalReturPcs }]);

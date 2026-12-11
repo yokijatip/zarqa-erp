@@ -6,14 +6,16 @@
     getPembayaranGajiPeriode,
     type TarifCetakInput
   } from "$lib/firebase/penggajian";
-  import { getKaryawanList } from "$lib/firebase/karyawan";
+  import { getKaryawanList, ROLE_LABEL } from "$lib/firebase/karyawan";
   import { getModelBajuList } from "$lib/firebase/model-baju";
   import { isKaryawanManager, currentUser } from "$lib/stores/auth.store";
   import { type DateRange, getPeriodRange } from "$lib/period";
   import type { UserProfile, DivisiProduksi, TipePenggajian, ModelBaju } from "$lib/types";
   import PeriodSelector from "$lib/components/period-selector.svelte";
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Table from "$lib/components/ui/table";
+  import * as Select from "$lib/components/ui/select/index.js";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import StatCard from "$lib/components/StatCard.svelte";
@@ -103,14 +105,20 @@
       .sort((a, b) => a.name.localeCompare(b.name)),
   );
 
-  let filteredData = $derived.by(() => {
-    return data.filter((d) => {
+  let selectedUid = $state("all");
+
+  // Pilihan di dropdown karyawan mengikuti filter divisi & jenis gaji.
+  let daftarPilihan = $derived(
+    data.filter((d) => {
       const k = karyawanMap.get(d.uid);
-      const cocokTipe = activeTab === "all" || k?.tipe_penggajian === activeTab;
-      const cocokDivisi = activeDivisi === "all" || d.divisi === activeDivisi;
-      return cocokTipe && cocokDivisi;
-    });
-  });
+      return (activeTab === "all" || k?.tipe_penggajian === activeTab)
+        && (activeDivisi === "all" || d.divisi === activeDivisi);
+    }),
+  );
+
+  let filteredData = $derived(
+    selectedUid === "all" ? daftarPilihan : daftarPilihan.filter((d) => d.uid === selectedUid),
+  );
 
   let stats = $derived.by(() => {
     // Hitung pcs baju unik per batch agar tidak berlipat 3x dari total pengerjaan divisi
@@ -245,113 +253,105 @@
 
       const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
       const pageWidth = doc.internal.pageSize.getWidth();
-      const marginX = 14;
 
-      // Header
+      let cursorY = kopDokumen(doc, {
+        judul: "Slip Gaji Karyawan",
+        keterangan: [`Periode ${periodeLabel}`],
+      });
+
+      // Kartu ringkasan: nama, divisi, pcs di kiri; total gaji di kanan
+      const kartuLebar = pageWidth - MARGIN_X * 2;
+      doc.setFillColor(...PDF_WARNA.indigoSoft);
+      doc.roundedRect(MARGIN_X, cursorY, kartuLebar, 26, 2, 2, "F");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(14);
-      doc.setTextColor(20, 20, 20);
-      doc.text("Zarqa — Laporan Gaji Karyawan", marginX, 18);
-
+      doc.setFontSize(13);
+      doc.setTextColor(...PDF_WARNA.ink);
+      doc.text(selectedKaryawan.nama, MARGIN_X + 5, cursorY + 9);
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(90, 90, 90);
-      doc.text("Moeslim Fashion", marginX, 24);
-      doc.text(`Periode: ${periodeLabel}`, marginX, 30);
+      doc.setFontSize(9.5);
+      doc.setTextColor(...PDF_WARNA.soft);
       doc.text(
-        `Dicetak: ${new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}`,
-        pageWidth - marginX,
-        30,
-        { align: "right" },
+        `${selectedKaryawan.divisi}  ·  ${selectedKaryawan.total_pcs.toLocaleString("id-ID")} pcs  ·  ${selectedKaryawan.jumlah_batch} batch`,
+        MARGIN_X + 5,
+        cursorY + 16,
       );
-      doc.setDrawColor(230, 230, 230);
-      doc.line(marginX, 34, pageWidth - marginX, 34);
-
-      // Info Karyawan
+      doc.setFontSize(8.5);
+      doc.text("Total gaji", pageWidth - MARGIN_X - 5, cursorY + 8, { align: "right" });
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.setTextColor(20, 20, 20);
-      doc.text(selectedKaryawan.nama, marginX, 42);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(90, 90, 90);
-      doc.text(`Divisi: ${selectedKaryawan.divisi}`, marginX, 48);
+      doc.setFontSize(16);
+      doc.setTextColor(...PDF_WARNA.indigo);
+      doc.text(rupiahPdf(calculatedSalary.total_gaji), pageWidth - MARGIN_X - 5, cursorY + 18, { align: "right" });
+      cursorY += 36;
 
-      let cursorY = 54;
+      cursorY = judulBagian(doc, "Rincian pekerjaan per model", cursorY);
 
-      // Tabel breakdown detail
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
-      doc.setTextColor(40, 40, 40);
-      doc.text("Rincian Per Model Baju", marginX, cursorY);
+      // Tiap model: baris judul model, baris per warna/ukuran, baris subtotal
+      const body: any[][] = [];
+      for (const d of calculatedSalary.detail_per_model) {
+        body.push([
+          { content: `${d.nama_model}  (tarif ${rupiahPdf(d.tarif)} / pcs)`, colSpan: 5, styles: { fontStyle: "bold", fillColor: PDF_WARNA.indigoSoft, textColor: PDF_WARNA.indigo } },
+        ]);
+        for (const w of d.detail_warna_ukuran) {
+          body.push([w.nama_warna ?? "-", w.ukuran, String(w.pcs), rupiahPdf(d.tarif), rupiahPdf(w.pcs * d.tarif)]);
+        }
+        body.push([
+          { content: `Subtotal ${d.nama_model}`, colSpan: 2, styles: { fontStyle: "bold", halign: "right" } },
+          { content: String(d.total_pcs), styles: { fontStyle: "bold", halign: "center" } },
+          "",
+          { content: rupiahPdf(d.subtotal), styles: { fontStyle: "bold", halign: "right" } },
+        ]);
+      }
 
-      const body = calculatedSalary.detail_per_model.flatMap(d =>
-        d.detail_warna_ukuran.map(w => [
-          d.nama_model,
-          w.nama_warna ?? "—",
-          w.ukuran,
-          String(w.pcs),
-          rupiah(d.tarif),
-          rupiah(w.pcs * d.tarif),
-        ])
-      );
-
-      // Add totals per model
-      const modelTotals = calculatedSalary.detail_per_model.map(d => [
-        d.nama_model,
-        "", "", "",
-        "Subtotal:",
-        rupiah(d.subtotal),
-      ]);
-
+      const tema = temaTabel();
       autoTable(doc, {
-        startY: cursorY + 4,
-        head: [["Model", "Warna", "Ukuran", "Pcs", "Tarif/Pcs", "Subtotal"]],
-        body: [...body, ...modelTotals],
-        foot: [
-          ["", "", "", String(selectedKaryawan.total_pcs), "TOTAL GAJI:", rupiah(calculatedSalary.total_gaji)],
-        ],
-        theme: "grid",
-        margin: { left: marginX, right: marginX },
-        styles: { font: "helvetica", fontSize: 8, cellPadding: 2, lineColor: [230, 230, 230], lineWidth: 0.1 },
-        headStyles: { fillColor: [17, 24, 39], textColor: [255, 255, 255], fontStyle: "bold" },
-        footStyles: { fillColor: [243, 244, 246], textColor: [17, 24, 39], fontStyle: "bold" },
-        columnStyles: { 0: { cellWidth: 35 }, 1: { cellWidth: 25 }, 2: { cellWidth: 20 }, 3: { halign: "center", cellWidth: 15 }, 4: { halign: "right", cellWidth: 30 }, 5: { halign: "right", cellWidth: 35 } },
-        alternateRowStyles: { fillColor: [250, 250, 250] },
-        didParseCell: function(data: any) {
-          // Style subtotal rows
-          if (data.row.index >= body.length && data.row.index < body.length + modelTotals.length) {
-            data.cell.styles.fillColor = [240, 240, 245];
-            data.cell.styles.fontStyle = "bold";
+        ...tema,
+        startY: cursorY,
+        head: [["Warna", "Ukuran", "Pcs", "Tarif / pcs", "Jumlah"]],
+        body,
+        foot: [[
+          { content: "TOTAL GAJI", colSpan: 2, styles: { halign: "right" } },
+          { content: String(selectedKaryawan.total_pcs), styles: { halign: "center" } },
+          "",
+          { content: rupiahPdf(calculatedSalary.total_gaji), styles: { halign: "right" } },
+        ]],
+        showFoot: "lastPage",
+        alternateRowStyles: undefined,
+        didParseCell: (data: any) => {
+          if (data.section === "head" || data.section === "foot") {
+            const rata = [ "left", "center", "center", "right", "right" ][data.column.index];
+            data.cell.styles.halign = rata;
           }
+        },
+        columnStyles: {
+          0: { cellWidth: 60 },
+          1: { cellWidth: 24, halign: "center" },
+          2: { cellWidth: 20, halign: "center" },
+          3: { cellWidth: 38, halign: "right" },
+          4: { halign: "right" },
         },
       });
 
-      cursorY = ((doc as any).lastAutoTable?.finalY ?? cursorY) + 10;
+      cursorY = ((doc as any).lastAutoTable?.finalY ?? cursorY) + 14;
 
-      // Tanda tangan
-      if (cursorY > 230) {
+      // Tanda tangan: dua kotak berdampingan
+      if (cursorY > 235) {
         doc.addPage();
-        cursorY = 18;
+        cursorY = 24;
       }
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(90, 90, 90);
-      doc.text("Hormat kami,", pageWidth - marginX - 50, cursorY + 20);
-      doc.text("(....................)", pageWidth - marginX - 50, cursorY + 35);
-      doc.text("Penerima", pageWidth - marginX - 50, cursorY + 42);
-
-      // Footer
-      const pageCount = doc.getNumberOfPages();
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        const h = doc.internal.pageSize.getHeight();
+      const kolom = (kartuLebar - 10) / 2;
+      const tandaTangan = (x: number, peran: string) => {
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.text(`Halaman ${i} dari ${pageCount} — Zarqa ERP`, pageWidth / 2, h - 8, { align: "center" });
-      }
+        doc.setFontSize(9);
+        doc.setTextColor(...PDF_WARNA.soft);
+        doc.text(peran, x, cursorY);
+        doc.setDrawColor(...PDF_WARNA.garis);
+        doc.line(x, cursorY + 24, x + kolom, cursorY + 24);
+        doc.text("Nama & tanda tangan", x, cursorY + 29);
+      };
+      tandaTangan(MARGIN_X, "Dibayar oleh");
+      tandaTangan(MARGIN_X + kolom + 10, "Diterima oleh");
+
+      footerHalaman(doc);
 
       const tanggal = new Date().toISOString().slice(0, 10);
       doc.save(`gaji-${selectedKaryawan.nama.replace(/\s+/g, '-')}-${tanggal}.pdf`);
@@ -407,33 +407,40 @@
       const pageWidth = doc.internal.pageSize.getWidth();
       const marginX = 14;
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(14);
-      doc.text("Zarqa - Slip Gaji Karyawan Reguler", marginX, 18);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.text(`Periode: ${periodeLabel}`, marginX, 28);
-      doc.text(`Dicetak: ${new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}`, pageWidth - marginX, 28, { align: "right" });
+      let y = kopDokumen(doc, {
+        judul: "Slip Gaji Karyawan Reguler",
+        keterangan: [`Periode ${periodeLabel}`],
+      });
+      y = judulBagian(doc, "Data penerima", y);
 
       autoTable(doc, {
-        startY: 38,
+        ...temaTabel(),
+        startY: y + 1,
         head: [["Komponen", "Keterangan"]],
         body: [
           ["Nama", selectedReguler.name],
           ["Email", selectedReguler.email],
-          ["Role", selectedReguler.role.replaceAll("_", " ")],
-          ["Divisi/Jabatan", selectedReguler.divisi || selectedReguler.jabatan || "-"],
-          ["Tipe Penggajian", selectedReguler.tipe_penggajian ? TIPE_LABEL[selectedReguler.tipe_penggajian] : "Reguler"],
+          ["Jabatan", ROLE_LABEL[selectedReguler.role] ?? selectedReguler.role.replaceAll("_", " ")],
+          ["Divisi", selectedReguler.divisi || selectedReguler.jabatan || "-"],
+          ["Tipe penggajian", selectedReguler.tipe_penggajian ? TIPE_LABEL[selectedReguler.tipe_penggajian] : "Reguler"],
           ["Catatan", catatanReguler || "-"],
-          ["Total Gaji", rupiah(nominal)],
         ],
-        theme: "grid",
-        styles: { fontSize: 9, cellPadding: 3 },
-        headStyles: { fillColor: [17, 24, 39] },
+        foot: [["Total gaji", rupiahPdf(nominal)]],
+        showFoot: "lastPage",
+        alternateRowStyles: undefined,
+        columnStyles: { 0: { cellWidth: 50, fontStyle: "bold" } },
       });
 
-      doc.text("Penerima,", pageWidth - marginX - 45, 105);
-      doc.text("(....................)", pageWidth - marginX - 45, 125);
+      const yTtd = ((doc as any).lastAutoTable?.finalY ?? y) + 16;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(...PDF_WARNA.soft);
+      doc.text("Diterima oleh", pageWidth - marginX - 60, yTtd);
+      doc.setDrawColor(...PDF_WARNA.garis);
+      doc.line(pageWidth - marginX - 60, yTtd + 24, pageWidth - marginX, yTtd + 24);
+      doc.text("Nama & tanda tangan", pageWidth - marginX - 60, yTtd + 29);
+
+      footerHalaman(doc);
 
       const tanggal = new Date().toISOString().slice(0, 10);
       doc.save(`gaji-reguler-${selectedReguler.name.replace(/\s+/g, "-")}-${tanggal}.pdf`);
@@ -478,31 +485,11 @@
       const pageWidth = doc.internal.pageSize.getWidth();
       const marginX = 14;
 
-      // Header Laporan
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(15);
-      doc.setTextColor(20, 20, 20);
-      doc.text("ZARQA — Laporan Rekapitulasi Gaji Keseluruhan", marginX, 18);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(90, 90, 90);
-      doc.text("Konveksi Busana Muslim", marginX, 24);
-      doc.text(`Periode: ${periodeLabel}`, marginX, 30);
-      doc.text(
-        `Dicetak: ${new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}`,
-        pageWidth - marginX,
-        30,
-        { align: "right" }
-      );
-      doc.setDrawColor(230, 230, 230);
-      doc.line(marginX, 34, pageWidth - marginX, 34);
-
-      // Ringkasan Atas
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
-      doc.setTextColor(40, 40, 40);
-      doc.text("Ringkasan Penggajian Karyawan", marginX, 42);
+      const kopY = kopDokumen(doc, {
+        judul: "Rekap Gaji Karyawan Produksi",
+        keterangan: [`Periode ${periodeLabel}`],
+      });
+      const awalTabelY = judulBagian(doc, "Ringkasan per karyawan", kopY) + 1;
 
       let totalGajiSemua = 0;
       const totalPcsSemua = stats.totalPcs;
@@ -555,17 +542,15 @@
       });
 
       autoTable(doc, {
-        startY: 46,
+        ...temaTabel(),
+        startY: awalTabelY,
         head: [["No", "Nama Karyawan", "Divisi", "Tipe", "Total Pcs", "Rincian Pekerjaan & Tarif", "Total Gaji", "Status"]],
         body: rows,
         foot: [
           ["", "TOTAL", "", "", `${totalPcsSemua} pcs`, "", rupiah(totalGajiSemua), `${printedSet.size}/${data.length} Dibayar`],
         ],
-        theme: "grid",
-        margin: { left: marginX, right: marginX },
-        styles: { font: "helvetica", fontSize: 8, cellPadding: 2.5, lineColor: [230, 230, 230], lineWidth: 0.1 },
-        headStyles: { fillColor: [17, 24, 39], textColor: [255, 255, 255], fontStyle: "bold" },
-        footStyles: { fillColor: [243, 244, 246], textColor: [17, 24, 39], fontStyle: "bold" },
+        showFoot: "lastPage",
+        styles: { ...temaTabel().styles, fontSize: 8 },
         columnStyles: {
           0: { halign: "center", cellWidth: 10 },
           1: { cellWidth: 32 },
@@ -576,7 +561,6 @@
           6: { halign: "right", cellWidth: 25 },
           7: { halign: "center", cellWidth: 22 },
         },
-        alternateRowStyles: { fillColor: [250, 250, 250] },
       });
 
       let cursorY = ((doc as any).lastAutoTable?.finalY ?? 100) + 14;
@@ -586,25 +570,22 @@
         cursorY = 18;
       }
 
-      // Area Tanda Tangan
+      // Area tanda tangan
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
-      doc.setTextColor(90, 90, 90);
-      doc.text("Disetujui Oleh,", marginX + 10, cursorY + 10);
-      doc.text("( Owner / Manager )", marginX + 10, cursorY + 26);
-
-      doc.text("Dibuat Oleh,", pageWidth - marginX - 50, cursorY + 10);
-      doc.text("( Keuangan / HR )", pageWidth - marginX - 50, cursorY + 26);
-
-      const pageCount = doc.getNumberOfPages();
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        const h = doc.internal.pageSize.getHeight();
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.text(`Halaman ${i} dari ${pageCount} — Zarqa ERP`, pageWidth / 2, h - 8, { align: "center" });
+      doc.setTextColor(...PDF_WARNA.soft);
+      const lebarKolom = 60;
+      for (const [x, peran, nama] of [
+        [marginX, "Disetujui oleh", "Owner / Manager"],
+        [pageWidth - marginX - lebarKolom, "Dibuat oleh", "Keuangan / HR"],
+      ] as const) {
+        doc.text(peran, x, cursorY + 6);
+        doc.setDrawColor(...PDF_WARNA.garis);
+        doc.line(x, cursorY + 28, x + lebarKolom, cursorY + 28);
+        doc.text(nama, x, cursorY + 33);
       }
+
+      footerHalaman(doc);
 
       const tanggal = new Date().toISOString().slice(0, 10);
       doc.save(`rekap-gaji-keseluruhan-${tanggal}.pdf`);
@@ -709,42 +690,43 @@
 
 <!-- ── Filter Tabs ─────────────────────────────────────────────────── -->
 {#if payrollMode === "produksi"}
-<div class="mb-3 flex flex-wrap items-center gap-2 border-b border-gray-200">
-  <button
-    onclick={() => (activeDivisi = "all")}
-    class="flex items-center gap-2 px-4 py-2 text-sm font-medium transition {activeDivisi === 'all' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'}"
-  >
-    Semua Divisi ({data.length})
-  </button>
-  {#each DIVISI_OPTIONS as divisi}
-    {@const cfg = DIVISI_CONFIG[divisi]}
-    {@const DivisiIcon = cfg.icon}
-    {@const count = data.filter((d) => d.divisi === divisi).length}
-    <button
-      onclick={() => (activeDivisi = divisi)}
-      class="flex items-center gap-2 px-4 py-2 text-sm font-medium transition {activeDivisi === divisi ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'}"
-    >
-      <DivisiIcon class="h-4 w-4" />
-      {cfg.label} ({count})
-    </button>
-  {/each}
-</div>
-<div class="mb-4 flex items-center gap-2 border-b border-gray-200">
-  <button
-    onclick={() => (activeTab = "all")}
-    class="px-4 py-2 text-sm font-medium transition {activeTab === 'all' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500 hover:text-gray-700'}"
-  >
-    Semua ({data.length})
-  </button>
-  {#each TIPE_OPTIONS as tipe}
-    {@const count = data.filter(d => karyawanMap.get(d.uid)?.tipe_penggajian === tipe).length}
-    <button
-      onclick={() => (activeTab = tipe)}
-      class="px-4 py-2 text-sm font-medium transition {activeTab === tipe ? 'border-b-2 border-purple-600 text-purple-600' : 'text-gray-500 hover:text-gray-700'}"
-    >
-      {TIPE_LABEL[tipe]} ({count})
-    </button>
-  {/each}
+<div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+  <div>
+    <p class="mb-1 text-xs font-medium text-gray-500">Divisi</p>
+    <Select.Root type="single" value={activeDivisi} onValueChange={(v) => { activeDivisi = (v ?? "all") as typeof activeDivisi; selectedUid = "all"; }}>
+      <Select.Trigger class="w-full">{activeDivisi === "all" ? `Semua divisi (${data.length})` : `${DIVISI_CONFIG[activeDivisi].label} (${data.filter((d) => d.divisi === activeDivisi).length})`}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value="all">Semua divisi ({data.length})</Select.Item>
+        {#each DIVISI_OPTIONS as divisi}
+          <Select.Item value={divisi}>{DIVISI_CONFIG[divisi].label} ({data.filter((d) => d.divisi === divisi).length})</Select.Item>
+        {/each}
+      </Select.Content>
+    </Select.Root>
+  </div>
+  <div>
+    <p class="mb-1 text-xs font-medium text-gray-500">Jenis gaji</p>
+    <Select.Root type="single" value={activeTab} onValueChange={(v) => { activeTab = (v ?? "all") as typeof activeTab; selectedUid = "all"; }}>
+      <Select.Trigger class="w-full">{activeTab === "all" ? `Semua jenis (${data.length})` : TIPE_LABEL[activeTab]}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value="all">Semua jenis ({data.length})</Select.Item>
+        {#each TIPE_OPTIONS as tipe}
+          <Select.Item value={tipe}>{TIPE_LABEL[tipe]} ({data.filter((d) => karyawanMap.get(d.uid)?.tipe_penggajian === tipe).length})</Select.Item>
+        {/each}
+      </Select.Content>
+    </Select.Root>
+  </div>
+  <div>
+    <p class="mb-1 text-xs font-medium text-gray-500">Karyawan</p>
+    <Select.Root type="single" value={selectedUid} onValueChange={(v) => (selectedUid = v ?? "all")}>
+      <Select.Trigger class="w-full">{selectedUid === "all" ? `Semua karyawan (${daftarPilihan.length})` : (daftarPilihan.find((d) => d.uid === selectedUid)?.nama ?? "Pilih karyawan")}</Select.Trigger>
+      <Select.Content class="max-h-72">
+        <Select.Item value="all">Semua karyawan ({daftarPilihan.length})</Select.Item>
+        {#each daftarPilihan as d (d.uid)}
+          <Select.Item value={d.uid}>{d.nama} · {d.total_pcs} pcs</Select.Item>
+        {/each}
+      </Select.Content>
+    </Select.Root>
+  </div>
 </div>
 
 <!-- ── Tabel Karyawan ─────────────────────────────────────────────── -->
@@ -812,9 +794,12 @@
 
         <!-- Breakdown detail per model, warna, ukuran, tanggal -->
         {#if k.breakdown.length > 0}
-          <div class="mt-3 border-t border-gray-100 pt-3">
-            <p class="text-xs font-semibold text-gray-500 mb-2 uppercase tracking-wide">Detail pekerjaan:</p>
-            <div class="overflow-x-auto">
+          <details class="group mt-3 border-t border-gray-100 pt-3">
+            <summary class="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-gray-600 hover:text-gray-900">
+              <span>Lihat rincian pekerjaan ({k.breakdown.length} baris)</span>
+              <span class="text-xs transition-transform group-open:rotate-180">⌄</span>
+            </summary>
+            <div class="mt-3 max-h-80 overflow-auto">
               <Table.Root>
                 <Table.Header>
                   <Table.Row class="bg-gray-50">
@@ -838,7 +823,7 @@
                 </Table.Body>
               </Table.Root>
             </div>
-          </div>
+          </details>
         {/if}
 
         <!-- Action -->
@@ -946,7 +931,7 @@
     </Dialog.Header>
 
     {#if selectedKaryawan}
-      <div class="max-h-[65vh] space-y-4 overflow-y-auto pr-2">
+      <div class="space-y-4">
         <!-- Info Karyawan -->
         <div class="rounded-lg bg-gray-50 p-3">
           <div class="grid grid-cols-2 gap-2 text-sm">
@@ -967,9 +952,12 @@
 
         <!-- Detail Pekerjaan -->
         {#if selectedKaryawan.breakdown.length > 0}
-          <div>
-            <p class="text-sm font-semibold text-gray-700 mb-2">Detail Pekerjaan:</p>
-            <div class="max-h-48 overflow-y-auto rounded-lg border border-gray-200">
+          <details class="group">
+            <summary class="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-gray-600 hover:text-gray-900">
+              <span>Rincian pekerjaan ({selectedKaryawan.breakdown.length} baris)</span>
+              <span class="text-xs transition-transform group-open:rotate-180">⌄</span>
+            </summary>
+            <div class="mt-2 rounded-lg border border-gray-200">
               <Table.Root>
                 <Table.Header>
                   <Table.Row class="bg-gray-50">
@@ -991,7 +979,7 @@
                 </Table.Body>
               </Table.Root>
             </div>
-          </div>
+          </details>
         {/if}
 
         <!-- Input Tarif per Model -->

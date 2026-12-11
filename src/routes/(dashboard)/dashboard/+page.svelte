@@ -10,6 +10,10 @@
     ModelBaju,
     StatusBatch,
     TransaksiKeuangan,
+    SaldoAwalKeuangan,
+    TutupBukuTahunan,
+    AsetPerusahaan,
+    UserProfile,
   } from "$lib/types";
   import { STATUS_LABEL } from "$lib/types";
   import {
@@ -17,15 +21,37 @@
     stokKainCache,
     barangJadiCache,
     modelBajuCache,
+    kasKeluarCache,
+    kasTransaksiCache,
+    kasGajiCache,
+    saldoAwalCache,
+    tutupBukuCache,
+    asetCache,
+    karyawanCache,
   } from "$lib/stores/data-cache.svelte";
   import { type DateRange, filterByRange, getPeriodRange } from "$lib/period";
   import PeriodSelector from "$lib/components/period-selector.svelte";
-  import { getTransaksiKeuangan } from "$lib/firebase/keuangan";
-  import { getPembayaranGajiPeriode, type PembayaranGajiRecord } from "$lib/firebase/penggajian";
-  import { getRiwayatBarangKeluarByPeriod } from "$lib/firebase/barang-jadi";
+  import {
+    buildManualLines,
+    buildPayrollLines,
+    buildSalesLines,
+    filterBaris,
+    gabungkanBaris,
+    hitungGajiRegulerEstimasi,
+    hitungKas,
+    hitungLabaRugi,
+    labelPeriode,
+  } from "$lib/finance/ledger";
+  import { Button } from "$lib/components/ui/button";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
+  import type { PembayaranGajiRecord } from "$lib/firebase/penggajian";
   import { hargaJualUntukUkuran, hargaProduksiUntukUkuran } from "$lib/sales/penjualan";
 
   Chart.register(...registerables);
+  // Operate: tanpa animasi grafik, angka langsung terbaca dan hasil capture stabil.
+  Chart.defaults.animation = false;
 
   // Helpers
   function formatRupiah(val: number): string {
@@ -40,17 +66,39 @@
   let batches = $state<BatchProduksi[]>([]);
   let stokKain = $state<StokKain[]>([]);
   let barangJadi = $state<StokBarangJadi[]>([]);
-  let barangKeluar = $state<BarangKeluar[]>([]);
   let modelBaju = $state<ModelBaju[]>([]);
-  let transaksiKeuangan = $state<TransaksiKeuangan[]>([]);
-  let pembayaranGaji = $state<PembayaranGajiRecord[]>([]);
+  // Seluruh riwayat keuangan: saldo kas butuh data dari awal, bukan hanya periode terpilih.
+  let kasBarangKeluar = $state<BarangKeluar[]>([]);
+  let kasTransaksi = $state<TransaksiKeuangan[]>([]);
+  let kasGaji = $state<PembayaranGajiRecord[]>([]);
+  let saldoAwal = $state<SaldoAwalKeuangan | null>(null);
+  let tutupBuku = $state<TutupBukuTahunan[]>([]);
+  let asetList = $state<AsetPerusahaan[]>([]);
+  let karyawanList = $state<UserProfile[]>([]);
   let loading = $state(false);
   let lastLoaded = $state<Date | null>(null);
   let errorMsg = $state<string | null>(null);
-  let periodDataKey = $state("");
 
   // Date Range State
   let dateRange = $state<DateRange>(getPeriodRange('bulan_ini'));
+
+  // Data periode diambil dari data semua-waktu di cache (tanpa baca Firestore lagi).
+  let barangKeluar = $derived(
+    filterByRange(kasBarangKeluar, dateRange, (k) => k.tanggal_keluar)
+  );
+  let transaksiKeuangan = $derived(
+    filterByRange(kasTransaksi, dateRange, (t) => t.tanggal)
+  );
+  let pembayaranGaji = $derived(
+    dateRange
+      ? kasGaji.filter((g) => {
+          const mulai = g.periode_start ? new Date(g.periode_start) : null;
+          const akhir = g.periode_end ? new Date(g.periode_end) : null;
+          if (!mulai || !akhir) return true;
+          return !(akhir < dateRange!.start || mulai > dateRange!.end);
+        })
+      : kasGaji
+  );
 
   // Derived: filtered by date range
   let keluarFiltered = $derived(
@@ -62,11 +110,15 @@
   );
 
   // Derived KPIs
+  // Cutting baju yang sudah selesai (CUTTING_DONE, bukan batch jahit dari potongan)
+  // hasilnya sudah masuk stok potongan, jadi bukan antrean jahit dan sudah tuntas.
+  const cuttingTuntas = (b: BatchProduksi) =>
+    b.status === "CUTTING_DONE" && !b.dari_potongan && b.jenis_produk !== "hijab";
   let batchAktif = $derived(
-    batches.filter((b) => b.status !== "COMPLETED"),
+    batches.filter((b) => b.status !== "COMPLETED" && !cuttingTuntas(b)),
   );
   let batchSelesai = $derived(
-    batches.filter((b) => b.status === "COMPLETED").length,
+    batches.filter((b) => b.status === "COMPLETED" || cuttingTuntas(b)).length,
   );
   let totalStokPcs = $derived(
     barangJadi.reduce((s, b) => s + b.stok_tersedia, 0),
@@ -126,17 +178,47 @@
       .slice(0, 5),
   );
 
-  let totalPemasukan = $derived(
-    transaksiFiltered
-      .filter((item) => item.tipe === "pemasukan")
-      .reduce((s, item) => s + item.nominal, 0),
+  // Angka kas memakai aturan yang sama dengan halaman Keuangan ($lib/finance/ledger).
+  let kasLines = $derived(
+    gabungkanBaris(
+      buildSalesLines(kasBarangKeluar, modelBaju),
+      buildManualLines(kasTransaksi),
+      buildPayrollLines(kasGaji),
+    ),
   );
-  let totalPengeluaran = $derived(
-    transaksiFiltered
-      .filter((item) => item.tipe === "pengeluaran")
-      .reduce((s, item) => s + item.nominal, 0),
+  let kas = $derived(hitungKas(kasLines, dateRange, { saldoAwal, tutupBuku }));
+  // Laba memakai aturan yang sama dengan halaman Keuangan.
+  let laba = $derived(
+    hitungLabaRugi(
+      filterBaris(kasLines, dateRange),
+      dateRange,
+      asetList,
+      hitungGajiRegulerEstimasi(karyawanList, dateRange),
+    ),
   );
-  let kasBersih = $derived(totalPemasukan - totalPengeluaran);
+  let peringatanData = $derived.by(() => {
+    const list: Array<{ level: "bad" | "warn"; judul: string; teks: string; href?: string }> = [];
+    if (!lastLoaded) return list;
+    if (!kas.punyaSaldoPembuka) {
+      list.push({
+        level: "warn",
+        judul: "Saldo awal belum diisi.",
+        teks: "Uang kas dihitung dari nol, jadi bisa tampak negatif.",
+        href: "/keuangan",
+      });
+    } else if (kas.saldoAkhir < 0) {
+      list.push({
+        level: "bad",
+        judul: "Saldo kas negatif.",
+        teks: "Uang keluar yang tercatat lebih besar dari saldo awal ditambah uang masuk.",
+        href: "/keuangan",
+      });
+    }
+    return list;
+  });
+  let totalPemasukan = $derived(kas.masuk);
+  let totalPengeluaran = $derived(kas.keluar);
+  let kasBersih = $derived(kas.saldoAkhir);
   let totalGajiTerbayar = $derived(
     pembayaranGaji.reduce((s, item) => s + (item.total_gaji ?? 0), 0),
   );
@@ -198,7 +280,7 @@
     const siapSteam = pipelineSummary.find((item) => item.label === "Siap Steam")?.count ?? 0;
     if (siapJahit + siapSteam > 0) {
       items.push({
-        label: "Menunggu penugasan",
+        label: "Siap jahit/steam, belum dikerjakan",
         value: `${siapJahit + siapSteam} batch`,
         href: "/monitor-produksi",
         tone: "text-blue-700 bg-blue-50 border-blue-100",
@@ -295,28 +377,42 @@
   let chartTrend: Chart | null = null;
 
   // Chart Config
+  // Satu keluarga warna: indigo untuk tahap awal, soga untuk menunggu, hijau untuk selesai.
   const STATUS_CHART_COLORS: Record<StatusBatch, string> = {
-    PENDING_KAIN: "#67e8f9",
-    PENDING_CUTTING: "#e2e8f0",
-    CUTTING_IN_PROGRESS: "#fb923c",
-    CUTTING_DONE: "#fbbf24",
-    JAHIT_IN_PROGRESS: "#60a5fa",
-    JAHIT_DONE: "#34d399",
-    STEAM_IN_PROGRESS: "#c084fc",
-    STEAM_DONE: "#6ee7b7",
-    COMPLETED: "#22c55e",
+    PENDING_KAIN: "#b3382c",
+    PENDING_CUTTING: "#cdbd9f",
+    CUTTING_IN_PROGRESS: "#8a4b2a",
+    CUTTING_DONE: "#c79a62",
+    JAHIT_IN_PROGRESS: "#2d4a9a",
+    JAHIT_DONE: "#7f93c9",
+    STEAM_IN_PROGRESS: "#1d2b53",
+    STEAM_DONE: "#6aa583",
+    COMPLETED: "#2f7d4f",
+  };
+
+  // Satu istilah per tahap, sama di kartu alur, grafik, dan daftar batch.
+  const STATUS_PLAIN: Record<StatusBatch, string> = {
+    PENDING_KAIN: "Butuh kain",
+    PENDING_CUTTING: "Siap cutting",
+    CUTTING_IN_PROGRESS: "Proses cutting",
+    CUTTING_DONE: "Siap jahit",
+    JAHIT_IN_PROGRESS: "Proses jahit",
+    JAHIT_DONE: "Siap steam",
+    STEAM_IN_PROGRESS: "Proses steam",
+    STEAM_DONE: "Proses steam",
+    COMPLETED: "Selesai",
   };
 
   const BADGE_COLOR: Record<StatusBatch, string> = {
-    PENDING_KAIN: "bg-cyan-100 text-cyan-700",
-    PENDING_CUTTING: "bg-slate-100 text-slate-600",
-    CUTTING_IN_PROGRESS: "bg-orange-100 text-orange-700",
-    CUTTING_DONE: "bg-yellow-100 text-yellow-700",
-    JAHIT_IN_PROGRESS: "bg-blue-100 text-blue-700",
-    JAHIT_DONE: "bg-teal-100 text-teal-700",
-    STEAM_IN_PROGRESS: "bg-purple-100 text-purple-700",
-    STEAM_DONE: "bg-emerald-100 text-emerald-700",
-    COMPLETED: "bg-green-100 text-green-700",
+    PENDING_KAIN: "bg-red-100 text-red-800",
+    PENDING_CUTTING: "bg-stone-200 text-stone-700",
+    CUTTING_IN_PROGRESS: "bg-amber-100 text-amber-900",
+    CUTTING_DONE: "bg-amber-50 text-amber-800",
+    JAHIT_IN_PROGRESS: "bg-indigo-100 text-indigo-900",
+    JAHIT_DONE: "bg-indigo-50 text-indigo-800",
+    STEAM_IN_PROGRESS: "bg-slate-200 text-slate-900",
+    STEAM_DONE: "bg-emerald-50 text-emerald-800",
+    COMPLETED: "bg-emerald-100 text-emerald-900",
   };
 
   const MONTHS_ID = [
@@ -339,7 +435,7 @@
     for (const b of batches) map[b.status] = (map[b.status] ?? 0) + 1;
     const entries = Object.entries(map) as [StatusBatch, number][];
     return {
-      labels: entries.map(([k]) => STATUS_LABEL[k]),
+      labels: entries.map(([k]) => STATUS_PLAIN[k]),
       data: entries.map(([, v]) => v),
       colors: entries.map(([k]) => STATUS_CHART_COLORS[k]),
     };
@@ -403,7 +499,7 @@
             data: sd.data,
             backgroundColor: sd.colors,
             borderWidth: 3,
-            borderColor: "#fff",
+            borderColor: "#fffdf8",
             hoverOffset: 5,
           },
         ],
@@ -441,8 +537,8 @@
           {
             label: "Total Keluar (pcs)",
             data: hasData ? tops.map(([, v]) => v) : [0],
-            backgroundColor: "#2563eb",
-            hoverBackgroundColor: "#1d4ed8",
+            backgroundColor: "#2d4a9a",
+            hoverBackgroundColor: "#1d2b53",
             borderRadius: 7,
             borderSkipped: false,
           },
@@ -464,7 +560,7 @@
           x: {
             grid: { color: "#f1f5f9" },
             border: { display: false },
-            ticks: { precision: 0, font: { size: 11 } },
+            ticks: { precision: 0, font: { size: 11 }, callback: (v) => Number(v).toLocaleString("id-ID") },
             beginAtZero: true,
           },
           y: {
@@ -490,13 +586,13 @@
           {
             label: "Pcs Keluar",
             data: trend.data,
-            borderColor: "#2563eb",
-            backgroundColor: "rgba(37,99,235,0.08)",
+            borderColor: "#2d4a9a",
+            backgroundColor: "rgba(45,74,154,0.10)",
             borderWidth: 3,
             fill: true,
             tension: 0.35,
             pointBackgroundColor: "#fff",
-            pointBorderColor: "#2563eb",
+            pointBorderColor: "#2d4a9a",
             pointBorderWidth: 2,
             pointRadius: 4,
             pointHoverRadius: 7,
@@ -524,7 +620,7 @@
           y: {
             grid: { color: "#eef2f7" },
             border: { display: false },
-            ticks: { precision: 0, font: { size: 11 } },
+            ticks: { precision: 0, font: { size: 11 }, callback: (v) => Number(v).toLocaleString("id-ID") },
             beginAtZero: true,
           },
         },
@@ -532,32 +628,29 @@
     });
   }
 
-  async function loadPeriodData(range: DateRange) {
-    const key = range ? `${range.start.toISOString()}|${range.end.toISOString()}` : "all";
-    periodDataKey = key;
-    const [keluar, transaksi, gaji] = await Promise.all([
-      getRiwayatBarangKeluarByPeriod(range),
-      getTransaksiKeuangan(range),
-      getPembayaranGajiPeriode(range),
+  async function loadKasData(force = false) {
+    const [keluar, transaksi, gaji, saldo, tutup, aset, karyawan] = await Promise.all([
+      kasKeluarCache.get(force),
+      kasTransaksiCache.get(force),
+      kasGajiCache.get(force),
+      saldoAwalCache.get(force),
+      tutupBukuCache.get(force),
+      asetCache.get(force),
+      karyawanCache.get(force),
     ]);
-    if (periodDataKey !== key) return;
-    barangKeluar = keluar;
-    transaksiKeuangan = transaksi;
-    pembayaranGaji = gaji;
+    asetList = aset;
+    karyawanList = karyawan;
+    kasBarangKeluar = keluar;
+    kasTransaksi = transaksi;
+    kasGaji = gaji;
+    saldoAwal = saldo;
+    tutupBuku = tutup;
   }
 
   // Rebuild only the date-filtered chart when range changes
   $effect(() => {
     const filtered = keluarFiltered; // track dependency
     if (canvasModel && !loading) buildModelChart(filtered);
-  });
-
-  $effect(() => {
-    const range = dateRange;
-    if (!lastLoaded) return;
-    loadPeriodData(range).catch(() => {
-      errorMsg = "Gagal memuat data periode.";
-    });
   });
 
   // Data Loading
@@ -575,7 +668,7 @@
       stokKain = stokKainCache.data ?? [];
       barangJadi = barangJadiCache.data ?? [];
       modelBaju = modelBajuCache.data ?? [];
-      await loadPeriodData(dateRange);
+      await loadKasData();
       lastLoaded = batchCache.fetchedAt ? new Date(batchCache.fetchedAt) : lastLoaded;
       await tick();
       buildStatusChart();
@@ -587,16 +680,13 @@
     loading = true;
     errorMsg = null;
     try {
-      [batches, stokKain, barangJadi, modelBaju, barangKeluar, transaksiKeuangan, pembayaranGaji] = await Promise.all([
+      [batches, stokKain, barangJadi, modelBaju] = await Promise.all([
         batchCache.get(force),
         stokKainCache.get(force),
         barangJadiCache.get(force),
         modelBajuCache.get(force),
-        getRiwayatBarangKeluarByPeriod(dateRange),
-        getTransaksiKeuangan(dateRange),
-        getPembayaranGajiPeriode(dateRange),
       ]);
-      periodDataKey = dateRange ? `${dateRange.start.toISOString()}|${dateRange.end.toISOString()}` : "all";
+      await loadKasData(force);
       lastLoaded = new Date();
       await tick();
       buildStatusChart();
@@ -620,456 +710,216 @@
   });
 </script>
 
-<!-- Page Header -->
-<div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+<div class="zq">
+<!-- Header -->
+<div class="mb-5 flex flex-wrap items-end justify-between gap-4">
   <div>
-    <h1 class="text-xl font-semibold text-gray-900">Dashboard Utama</h1>
-    <p class="mt-0.5 text-sm text-gray-500">Ringkasan operasional Zarqa ERP</p>
+    <h1 class="text-2xl font-bold tracking-tight">Dashboard</h1>
+    <p class="zq-soft mt-1 text-sm">Uang, laba, produksi, dan stok perusahaan dalam satu layar.</p>
   </div>
-
-  <div class="flex items-center gap-2">
+  <div class="flex flex-wrap items-center gap-2">
     {#if lastLoaded && !loading}
-      <span class="text-xs text-gray-400">
-        Diperbarui {lastLoaded.toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </span>
+      <span class="zq-soft text-xs">Diperbarui {lastLoaded.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>
     {/if}
-    <button
-      onclick={() => load(true)}
-      disabled={loading}
-      class="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 shadow-sm transition hover:bg-gray-50 disabled:opacity-50"
-    >
-      <svg
-        class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}"
-        xmlns="http://www.w3.org/2000/svg"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke-width="2"
-        stroke="currentColor"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"
-        />
-      </svg>
-      {loading ? "Memuat..." : "Refresh"}
-    </button>
+    <PeriodSelector bind:dateRange defaultPeriod="bulan_ini" />
+    <Button variant="outline" onclick={() => load(true)} disabled={loading}>
+      <RefreshCwIcon class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
+      {loading ? "Memuat..." : "Perbarui"}
+    </Button>
   </div>
 </div>
 
-<!-- Error -->
 {#if errorMsg}
-  <div
-    class="mb-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-  >
-    <svg
-      class="h-4 w-4 shrink-0"
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 20 20"
-      fill="currentColor"
-    >
-      <path
-        fill-rule="evenodd"
-        d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z"
-        clip-rule="evenodd"
-      />
-    </svg>
+  <div class="zq-notice-bad mb-4 flex items-center gap-2 px-4 py-3 text-sm" role="alert">
+    <TriangleAlertIcon class="h-4 w-4 shrink-0" />
     {errorMsg}
   </div>
 {/if}
 
-<!-- Period Selector -->
-<div class="mb-5">
-  <PeriodSelector bind:dateRange defaultPeriod="bulan_ini" />
-</div>
-
-{#if butuhTindakan.length > 0}
-  <div class="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-    <div class="mb-3 flex items-center justify-between gap-3">
-      <div>
-        <h2 class="text-sm font-semibold text-gray-900">Butuh Tindakan</h2>
-        <p class="text-xs text-gray-500">Prioritas operasional yang perlu dicek hari ini.</p>
-      </div>
-      <a href="/laporan" class="text-xs font-medium text-blue-600 hover:underline">Lihat laporan</a>
-    </div>
-    <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
-      {#each butuhTindakan as item}
-        <a
-          href={item.href}
-          class="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm transition hover:-translate-y-0.5 hover:shadow-sm {item.tone}"
-        >
-          <span class="font-medium">{item.label}</span>
-          <span class="font-bold">{item.value}</span>
-        </a>
-      {/each}
-    </div>
+{#each peringatanData as peringatan}
+  <div class="mb-3 flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm {peringatan.level === 'bad' ? 'zq-notice-bad' : 'zq-notice-warn'}" role="status">
+    <span class="flex items-center gap-2">
+      <TriangleAlertIcon class="h-4 w-4 shrink-0" />
+      <span><strong>{peringatan.judul}</strong> {peringatan.teks}</span>
+    </span>
+    {#if peringatan.href}
+      <a href={peringatan.href} class="zq-focus inline-flex items-center gap-1 font-semibold underline underline-offset-2">Buka Keuangan <ArrowRightIcon class="h-3.5 w-3.5" /></a>
+    {/if}
   </div>
-{/if}
+{/each}
 
-<!-- KPI Cards -->
+<!-- Tiga angka utama -->
 {#if loading && batches.length === 0}
-  <div class="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
-    {#each Array(4) as _}
-      <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-        <div class="h-3 w-20 animate-pulse rounded bg-gray-100"></div>
-        <div class="mt-3 h-8 w-14 animate-pulse rounded bg-gray-100"></div>
-        <div class="mt-2 h-2.5 w-28 animate-pulse rounded bg-gray-100"></div>
-        <div class="mt-3 h-1 w-full animate-pulse rounded-full bg-gray-100"></div>
-      </div>
+  <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+    {#each Array(3) as _}
+      <div class="zq-card h-44 animate-pulse p-5"></div>
     {/each}
   </div>
 {:else}
-<div class="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="flex items-start justify-between">
-      <p class="text-xs font-medium uppercase tracking-wider text-gray-400">
-        Produksi Aktif
-      </p>
-      <span
-        class="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-50"
-      >
-        <svg
-          class="h-3.5 w-3.5 text-orange-500"
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke-width="2"
-          stroke="currentColor"
-          ><path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 0 1 0 3.75H5.625a1.875 1.875 0 0 1 0-3.75Z"
-          /></svg
-        >
-      </span>
-    </div>
-    <p class="mt-3 text-3xl font-bold tracking-tight text-gray-900">
-      {batchAktif.length}
-    </p>
-    <p class="mt-0.5 text-xs text-gray-500">batch belum selesai</p>
-    <div class="mt-3 h-1 w-full rounded-full bg-gray-100">
-      <div
-        class="h-1 rounded-full bg-orange-400"
-        style="width: {batches.length
-          ? Math.round((batchAktif.length / batches.length) * 100)
-          : 0}%"
-      ></div>
-    </div>
-    <p class="mt-1 text-xs text-gray-400">{pipelineSummary.find((p) => p.label === "Siap Jahit")?.count ?? 0} siap jahit</p>
-  </div>
+  <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+    <section class="zq-card-indigo p-5" aria-label="Uang kas">
+      <p class="text-sm font-medium text-white/75">Uang kas di akhir periode</p>
+      <p class="text-xs text-white/60">{labelPeriode(dateRange)}</p>
+      <p class="zq-figure mt-2 text-3xl {kasBersih < 0 ? 'text-red-300' : ''}">{formatRupiah(kasBersih)}</p>
+      <dl class="mt-4 space-y-1.5 text-sm">
+        <div class="flex justify-between gap-3"><dt class="text-white/70">Masuk</dt><dd class="font-semibold">{formatRupiah(totalPemasukan)}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-white/70">Keluar (termasuk gaji dan bahan baku)</dt><dd class="font-semibold">{formatRupiah(totalPengeluaran)}</dd></div>
+      </dl>
+      <a href="/keuangan" class="zq-focus mt-4 inline-flex items-center gap-1 text-sm font-semibold text-white underline underline-offset-4">Lihat rincian <ArrowRightIcon class="h-3.5 w-3.5" /></a>
+    </section>
 
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="flex items-start justify-between">
-      <p class="text-xs font-medium uppercase tracking-wider text-gray-400">
-        Stok Siap Jual
-      </p>
-      <span
-        class="flex h-7 w-7 items-center justify-center rounded-lg bg-green-50"
-      >
-        <svg
-          class="h-3.5 w-3.5 text-green-500"
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke-width="2"
-          stroke="currentColor"
-          ><path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"
-          /></svg
-        >
-      </span>
-    </div>
-    <p class="mt-3 text-3xl font-bold tracking-tight text-gray-900">
-      {totalStokPcs.toLocaleString("id-ID")}
-    </p>
-    <p class="mt-0.5 text-xs text-gray-500">pcs siap kirim</p>
-    <p class="mt-3 text-xs text-gray-400">
-      Nilai produksi {formatRupiah(nilaiGudangProduksi)}
-    </p>
-  </div>
+    <section class="zq-card p-5" aria-label="Laba bersih">
+      <p class="zq-label">Laba bersih (estimasi)</p>
+      <p class="zq-soft text-xs">{labelPeriode(dateRange)}</p>
+      <p class="mt-2"><span class="zq-est zq-figure text-3xl {laba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{formatRupiah(laba.labaBersih)}</span></p>
+      <p class="zq-soft mt-0.5 text-xs"><span class="zq-hatch mr-2 inline-block h-3 w-8 rounded-sm align-middle text-[var(--zq-soga)]" aria-hidden="true"></span>{laba.labaBersih < 0 ? "Rugi" : "Untung"} perkiraan: sudah termasuk estimasi gaji dan penyusutan.</p>
+      <dl class="mt-4 space-y-1.5 text-sm">
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Penjualan bersih</dt><dd class="font-semibold">{formatRupiah(laba.penjualan)}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Biaya produksi (HPP)</dt><dd class="font-semibold">{formatRupiah(laba.hpp)}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Laba kotor ({laba.marginKotor}%)</dt><dd class="font-semibold">{formatRupiah(laba.labaKotor)}</dd></div>
+      </dl>
+    </section>
 
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="flex items-start justify-between">
-      <p class="text-xs font-medium uppercase tracking-wider text-gray-400">
-        Kas Periode
+    <section class="zq-card p-5" aria-label="Barang keluar">
+      <p class="zq-label">Barang keluar</p>
+      <p class="zq-soft text-xs">{labelPeriode(dateRange)}</p>
+      <p class="zq-figure mt-2 text-3xl">{totalKeluarPcs.toLocaleString("id-ID")} <span class="text-lg font-semibold">pcs</span></p>
+      <p class="zq-soft mt-0.5 text-xs">
+        {#if growthPersen !== null}
+          {growthPersen >= 0 ? "Naik" : "Turun"} {Math.abs(growthPersen)}% dibanding periode sebelumnya.
+        {:else}
+          {totalListKeluar} daftar barang keluar.
+        {/if}
       </p>
-      <span
-        class="flex h-7 w-7 items-center justify-center rounded-lg {stokKainKritis.length >
-        0
-          ? 'bg-amber-50'
-          : 'bg-blue-50'}"
-      >
-        <svg
-          class="h-3.5 w-3.5 {stokKainKritis.length > 0
-            ? 'text-amber-500'
-            : 'text-blue-500'}"
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke-width="2"
-          stroke="currentColor"
-          ><path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3"
-          /></svg
-        >
-      </span>
-    </div>
-    <p class="mt-3 text-3xl font-bold tracking-tight text-gray-900">
-      {formatRupiah(kasBersih)}
-    </p>
-    <p class="mt-0.5 text-xs text-gray-500">masuk - keluar</p>
-    <p class="mt-3 text-xs text-gray-400">
-      Masuk {formatRupiah(totalPemasukan)} / Keluar {formatRupiah(totalPengeluaran)}
-    </p>
+      <dl class="mt-4 space-y-1.5 text-sm">
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Daftar barang keluar</dt><dd class="font-semibold">{totalListKeluar}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Masih pending</dt><dd class="font-semibold {pendingKeluarPcs > 0 ? 'zq-bad' : ''}">{pendingKeluarPcs.toLocaleString("id-ID")} pcs</dd></div>
+        <div class="flex justify-between gap-3"><dt class="zq-soft">Stok barang jadi</dt><dd class="font-semibold">{totalStokPcs.toLocaleString("id-ID")} pcs</dd></div>
+      </dl>
+    </section>
   </div>
-
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="flex items-start justify-between">
-      <p class="text-xs font-medium uppercase tracking-wider text-gray-400">
-        Barang Keluar
-      </p>
-      <span
-        class="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50"
-      >
-        <svg
-          class="h-3.5 w-3.5 text-violet-500"
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke-width="2"
-          stroke="currentColor"
-          ><path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"
-          /></svg
-        >
-      </span>
-    </div>
-    <p class="mt-3 text-3xl font-bold tracking-tight text-gray-900">
-      {totalKeluarPcs.toLocaleString("id-ID")}
-    </p>
-    <p class="mt-0.5 text-xs text-gray-500">pcs keluar periode ini</p>
-    {#if pendingKeluarPcs > 0}
-      <p class="mt-3 text-xs font-semibold text-red-600">
-        {pendingKeluarPcs.toLocaleString("id-ID")} pcs pending
-      </p>
-    {:else}
-      <p class="mt-3 text-xs text-gray-400">
-        {totalListKeluar} list barang keluar
-      </p>
-    {/if}
-  </div>
-</div>
 {/if}
 
-<!-- Keuangan Summary -->
-<div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <div>
-        <h2 class="text-sm font-semibold text-gray-800">Alur Produksi</h2>
-        <p class="text-xs text-gray-400">Status aktif berdasarkan tahap terakhir tiap batch.</p>
-      </div>
-      <a href="/monitor-produksi" class="text-xs font-medium text-blue-600 hover:underline">Monitor</a>
-    </div>
-    <div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-      {#each pipelineSummary as step}
-        <a href={step.href} class="rounded-lg border border-gray-100 bg-gray-50 px-3 py-3 transition hover:border-blue-200 hover:bg-blue-50">
-          <p class="text-xs font-medium text-gray-500">{step.label}</p>
-          <p class="mt-1 text-xl font-bold text-gray-900">{step.count}</p>
-          <p class="text-xs text-gray-400">{step.pcs.toLocaleString("id-ID")} pcs</p>
-        </a>
+<!-- Perlu perhatian -->
+{#if butuhTindakan.length > 0}
+  <section class="zq-card mb-5 p-5" aria-label="Perlu perhatian">
+    <h2 class="text-base font-semibold">Perlu perhatian hari ini</h2>
+    <ul class="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4">
+      {#each butuhTindakan as item}
+        <li>
+          <a href={item.href} class="zq-focus flex items-center justify-between gap-3 rounded-lg border border-[var(--zq-line)] bg-[var(--zq-ground)] px-3 py-3 text-sm transition-colors hover:border-[var(--zq-indigo-mid)]">
+            <span class="font-medium">{item.label}</span>
+            <span class="zq-bad shrink-0 font-bold">{item.value}</span>
+          </a>
+        </li>
       {/each}
-    </div>
-  </div>
+    </ul>
+  </section>
+{/if}
 
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="mb-4 flex items-center justify-between gap-3">
+<!-- Produksi dan stok -->
+<div class="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-[1.3fr_1fr]">
+  <section class="zq-card p-5" aria-label="Alur produksi">
+    <div class="flex items-start justify-between gap-3">
       <div>
-        <h2 class="text-sm font-semibold text-gray-800">Ringkas Periode</h2>
-        <p class="text-xs text-gray-400">Data kas, gaji, dan pengiriman.</p>
+        <h2 class="text-base font-semibold">Alur produksi</h2>
+        <p class="zq-soft text-sm">{batchAktif.length.toLocaleString("id-ID")} batch aktif dari {batches.length.toLocaleString("id-ID")} batch. {batchSelesai.toLocaleString("id-ID")} selesai.</p>
       </div>
-      <a href="/keuangan" class="text-xs font-medium text-blue-600 hover:underline">Keuangan</a>
+      <a href="/monitor-produksi" class="zq-focus inline-flex shrink-0 items-center gap-1 text-sm font-semibold underline underline-offset-4">Monitor <ArrowRightIcon class="h-3.5 w-3.5" /></a>
     </div>
-    <div class="space-y-3">
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-sm text-gray-500">Pemasukan</span>
-        <strong class="text-sm text-emerald-700">{formatRupiah(totalPemasukan)}</strong>
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-sm text-gray-500">Pengeluaran</span>
-        <strong class="text-sm text-red-600">{formatRupiah(totalPengeluaran)}</strong>
-      </div>
-      <div class="flex items-center justify-between gap-3 border-t border-gray-100 pt-3">
-        <span class="text-sm font-medium text-gray-700">Kas bersih</span>
-        <strong class="text-base {kasBersih >= 0 ? 'text-gray-900' : 'text-red-600'}">{formatRupiah(kasBersih)}</strong>
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-sm text-gray-500">Gaji terbayar</span>
-        <strong class="text-sm text-gray-900">{formatRupiah(totalGajiTerbayar)}</strong>
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-sm text-gray-500">List barang keluar</span>
-        <strong class="text-sm text-gray-900">{totalListKeluar} list</strong>
-      </div>
-      {#if pendingKeluarList > 0}
-        <div class="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-          {pendingKeluarList} list masih pending.
-        </div>
-      {/if}
-    </div>
-  </div>
-</div>
+    <ol class="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {#each pipelineSummary as step}
+        <li>
+          <a href={step.href} class="zq-focus block rounded-lg border border-[var(--zq-line)] bg-[var(--zq-ground)] px-3 py-3 transition-colors hover:border-[var(--zq-indigo-mid)]">
+            <span class="zq-label block">{step.label}</span>
+            <span class="zq-figure mt-1 block text-2xl">{step.count.toLocaleString("id-ID")}</span>
+            <span class="zq-soft text-xs">{step.pcs.toLocaleString("id-ID")} pcs</span>
+          </a>
+        </li>
+      {/each}
+    </ol>
+  </section>
 
-<!-- Charts Row -->
-<div class="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-  <!-- Doughnut: Status Batch (always current state) -->
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <h2 class="text-sm font-semibold text-gray-800">
-      Distribusi Status Produksi
-    </h2>
-    <p class="mb-4 text-xs text-gray-400">
-      {batches.length} batch total - status saat ini
-    </p>
-    <div class="relative h-64">
-      <canvas bind:this={canvasStatus}></canvas>
-    </div>
-  </div>
-
-  <!-- Horizontal Bar: Top Model (filtered by date range) -->
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <h2 class="text-sm font-semibold text-gray-800">Top Model Terlaris</h2>
-    <p class="mb-4 text-xs text-gray-400">
-      Berdasarkan pcs keluar pada periode dipilih
-    </p>
-    <div class="relative h-64">
-      {#if keluarFiltered.length === 0}
-        <div class="flex h-full flex-col items-center justify-center gap-2">
-          <p class="text-sm text-gray-400">Tidak ada data pada periode ini</p>
-        </div>
-      {:else}
-        <canvas bind:this={canvasModel}></canvas>
-      {/if}
-    </div>
-  </div>
-</div>
-
-<!-- Trend Line (always 6 months) -->
-<div class="mb-4 rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-  <div class="mb-4 flex items-center justify-between">
-    <div>
-      <h2 class="text-sm font-semibold text-gray-800">Tren Barang Keluar</h2>
-      <p class="text-xs text-gray-400">
-        6 bulan terakhir - total pcs dikirimkan
-      </p>
-    </div>
-  </div>
-  <div class="relative h-52">
-    <canvas bind:this={canvasTrend}></canvas>
-  </div>
-</div>
-
-<!-- Bottom Row -->
-<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-  <!-- Batch Aktif -->
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="mb-4 flex items-center justify-between">
+  <section class="zq-card p-5" aria-label="Stok kain">
+    <div class="flex items-start justify-between gap-3">
       <div>
-        <h2 class="text-sm font-semibold text-gray-800">Produksi Berjalan</h2>
-        <p class="text-xs text-gray-400">{batchAktif.length} batch aktif</p>
+        <h2 class="text-base font-semibold">Stok kain</h2>
+        <p class="zq-soft text-sm">{stokKainKritis.length > 0 ? `${stokKainKritis.length} jenis kain hampir habis` : `${stokKain.length} jenis kain, semua aman`}</p>
       </div>
-      <a
-        href="/monitor-produksi"
-        class="text-xs font-medium text-blue-600 hover:underline"
-        >Lihat semua</a
-      >
+      <a href="/stok-kain" class="zq-focus inline-flex shrink-0 items-center gap-1 text-sm font-semibold underline underline-offset-4">Semua <ArrowRightIcon class="h-3.5 w-3.5" /></a>
     </div>
-
-    {#if batchAktif.length === 0}
-      <div class="flex flex-col items-center justify-center py-10 gap-2">
-        <p class="text-sm text-gray-400">Semua batch sudah selesai</p>
-      </div>
-    {:else}
-      <div class="space-y-2">
-        {#each batchAktif.slice(0, 5) as batch}
-          <div
-            class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2.5 gap-3"
-          >
-            <div class="min-w-0">
-              <p class="truncate text-sm font-medium text-gray-800">
-                {batch.nama_model}
-              </p>
-              <p class="text-xs text-gray-400">{batch.total_pcs} pcs</p>
-            </div>
-            <span
-              class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium {BADGE_COLOR[
-                batch.status
-              ]}"
-            >
-              {STATUS_LABEL[batch.status]}
-            </span>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </div>
-
-  <!-- Stok Kain Progress -->
-  <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-    <div class="mb-4 flex items-center justify-between">
-      <div>
-        <h2 class="text-sm font-semibold text-gray-800">Stok Kain</h2>
-        <p class="text-xs text-gray-400">
-          {stokKainKritis.length > 0
-            ? `${stokKainKritis.length} perlu perhatian`
-            : `${stokKain.length} jenis kain`}
-        </p>
-      </div>
-      <a
-        href="/stok-kain"
-        class="text-xs font-medium text-blue-600 hover:underline"
-        >Lihat semua</a
-      >
-    </div>
-    <div class="space-y-3">
+    <ul class="mt-4 space-y-3">
       {#each stokKainRingkas as kain}
         {@const total = kain.stok_tersedia + kain.stok_terpakai}
         {@const persen = total > 0 ? (kain.stok_tersedia / total) * 100 : 0}
-        {@const kritis = kain.stok_tersedia < 100}
-        {@const menipis = kain.stok_tersedia >= 100 && kain.stok_tersedia < 250}
-        <div>
-          <div class="mb-1.5 flex items-center justify-between">
-            <span class="text-sm text-gray-700 truncate max-w-[60%]"
-              >{stokKainLabel(kain)}</span
-            >
-            <span
-              class="text-xs {kritis || menipis
-                ? 'font-semibold text-amber-600'
-                : 'text-gray-500'}"
-            >
-              {formatQty(kain.stok_tersedia)} {kain.satuan}{kritis || menipis
-                ? " !"
-                : ""}
+        {@const kritis = kain.stok_tersedia < KRITIS_KAIN}
+        {@const menipis = kain.stok_tersedia >= KRITIS_KAIN && kain.stok_tersedia < 250}
+        <li>
+          <div class="mb-1 flex items-center justify-between gap-3 text-sm">
+            <span class="min-w-0 truncate">{stokKainLabel(kain)}</span>
+            <span class="shrink-0 font-semibold {kritis ? 'zq-bad' : menipis ? 'text-[var(--zq-warn)]' : ''}">
+              {formatQty(kain.stok_tersedia)} {kain.satuan}{kritis ? " (hampir habis)" : menipis ? " (menipis)" : ""}
             </span>
           </div>
-          <div class="h-1.5 w-full rounded-full bg-gray-100">
-            <div
-              class="h-1.5 rounded-full {kritis || menipis
-                ? 'bg-amber-400'
-                : 'bg-blue-400'}"
-              style="width: {Math.min(persen, 100).toFixed(1)}%"
-            ></div>
+          <div class="h-2 w-full rounded-full bg-[var(--zq-ground)]" role="img" aria-label="Sisa stok {Math.round(persen)} persen">
+            <div class="h-2 rounded-full {kritis ? 'bg-[var(--zq-bad)]' : menipis ? 'bg-[var(--zq-warn)]' : 'bg-[var(--zq-indigo-mid)]'}" style="width: {Math.min(persen, 100).toFixed(1)}%"></div>
           </div>
-        </div>
+        </li>
       {/each}
+    </ul>
+  </section>
+</div>
+
+<!-- Grafik -->
+<div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <section class="zq-card hidden p-5 sm:block">
+    <h2 class="text-base font-semibold">Status semua batch</h2>
+    <p class="zq-soft mb-3 text-sm">{batches.length.toLocaleString("id-ID")} batch, kondisi saat ini.</p>
+    <div class="relative h-64"><canvas bind:this={canvasStatus} aria-label="Grafik status batch"></canvas></div>
+  </section>
+
+  <section class="zq-card p-5">
+    <h2 class="text-base font-semibold">Model paling laku</h2>
+    <p class="zq-soft mb-3 text-sm">Berdasarkan pcs keluar pada periode terpilih.</p>
+    <div class="relative h-64">
+      {#if keluarFiltered.length === 0}
+        <div class="zq-soft flex h-full items-center justify-center text-sm">Belum ada barang keluar pada periode ini.</div>
+      {:else}
+        <canvas bind:this={canvasModel} aria-label="Grafik model terlaris"></canvas>
+      {/if}
     </div>
+  </section>
+</div>
+
+<section class="zq-card mb-5 p-5">
+  <h2 class="text-base font-semibold">Barang keluar 6 bulan terakhir</h2>
+  <p class="zq-soft mb-3 text-sm">Jumlah pcs yang dikirim tiap bulan.</p>
+  <div class="relative h-52"><canvas bind:this={canvasTrend} aria-label="Grafik tren barang keluar"></canvas></div>
+</section>
+
+<!-- Produksi berjalan -->
+<section class="zq-card p-5" aria-label="Produksi berjalan">
+  <div class="flex items-start justify-between gap-3">
+    <div>
+      <h2 class="text-base font-semibold">Produksi berjalan</h2>
+      <p class="zq-soft text-sm">5 batch aktif terbaru dari {batchAktif.length.toLocaleString("id-ID")}.</p>
+    </div>
+    <a href="/monitor-produksi" class="zq-focus inline-flex shrink-0 items-center gap-1 text-sm font-semibold underline underline-offset-4">Lihat semua <ArrowRightIcon class="h-3.5 w-3.5" /></a>
   </div>
+  {#if batchAktif.length === 0}
+    <p class="zq-soft py-8 text-center text-sm">Semua batch sudah selesai.</p>
+  {:else}
+    <ul class="mt-4 divide-y divide-[var(--zq-line)]">
+      {#each batchAktif.slice(0, 5) as batch}
+        <li class="flex items-center justify-between gap-3 py-2.5">
+          <div class="min-w-0">
+            <p class="truncate text-sm font-medium">{batch.nama_model}</p>
+            <p class="zq-soft text-xs">{batch.total_pcs} pcs</p>
+          </div>
+          <span class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium {BADGE_COLOR[batch.status]}">{STATUS_PLAIN[batch.status]}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
 </div>

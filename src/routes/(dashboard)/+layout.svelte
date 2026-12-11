@@ -11,6 +11,9 @@
 
   let { children } = $props();
 
+  // Halaman Gudang memakai dunia visual Batik Indigo (lihat .zq di layout.css).
+  const GUDANG_ROUTES = ['/gudang', '/stok-kain', '/model-hijab', '/stok-hijab', '/model-baju', '/stok-potongan', '/barang-jadi', '/barang-keluar', '/warna', '/karyawan', '/laporan', '/produksi', '/monitor-produksi', '/penjualan'];
+
   type Crumb = { label: string; href?: string };
 
   const ROUTE_MAP: Record<string, Crumb[]> = {
@@ -20,6 +23,7 @@
     '/model-hijab':      [{ label: 'Gudang', href: '/gudang' }, { label: 'Model Hijab' }],
     '/stok-hijab':       [{ label: 'Gudang', href: '/gudang' }, { label: 'Stok Hijab' }],
     '/model-baju':       [{ label: 'Gudang', href: '/gudang' }, { label: 'Model Baju' }],
+    '/warna':            [{ label: 'Gudang', href: '/gudang' }, { label: 'Warna' }],
     '/monitor-produksi': [{ label: 'Monitor Produksi' }],
     '/produksi/cutting': [{ label: 'Monitor Produksi', href: '/monitor-produksi' }, { label: 'Produksi Cutting' }],
     '/produksi/jahit':   [{ label: 'Monitor Produksi', href: '/monitor-produksi' }, { label: 'Produksi Jahit' }],
@@ -39,6 +43,13 @@
     '/karyawan/data':    [{ label: 'Karyawan', href: '/karyawan' }, { label: 'Data Karyawan' }],
     '/karyawan/penggajian': [{ label: 'Karyawan', href: '/karyawan' }, { label: 'Penggajian' }],
     '/pengaturan':       [{ label: 'Pengaturan' }],
+    '/produksi/cutting/rekap': [{ label: 'Monitor Produksi', href: '/monitor-produksi' }, { label: 'Produksi Cutting', href: '/produksi/cutting' }, { label: 'Rekap' }],
+    '/laporan/gaji':     [{ label: 'Laporan', href: '/laporan' }, { label: 'Laporan Gaji' }],
+    '/pengaturan/tampilan': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Tampilan' }],
+    '/pengaturan/bahasa': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Bahasa' }],
+    '/pengaturan/notifikasi': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Notifikasi' }],
+    '/pengaturan/integrasi': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Integrasi' }],
+    '/pengaturan/flushing': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Flushing Database' }],
     '/pengaturan/profil': [{ label: 'Pengaturan', href: '/pengaturan' }, { label: 'Profil' }],
   };
 
@@ -146,7 +157,11 @@
 
     <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-x-hidden p-6">
       {#if accessAllowed}
-        {@render children()}
+        {#if GUDANG_ROUTES.some((prefix) => $page.url.pathname.startsWith(prefix))}
+          <div class="zq zq-remap min-w-0">{@render children()}</div>
+        {:else}
+          {@render children()}
+        {/if}
       {:else}
         <div class="flex min-h-[60vh] items-center justify-center">
           <div class="max-w-md rounded-xl border bg-white p-8 text-center shadow-sm">

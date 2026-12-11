@@ -50,6 +50,11 @@ Kedua aplikasi menggunakan Firebase project yang sama. Data yang ditulis dari An
 | Reject Items | Implemented | Pending reject, resolusi diperbaiki/tidak bisa diperbaiki, masuk stok jadi bila diperbaiki. |
 | Data Karyawan | Implemented | CRUD akun user Firestore/Auth, role, tipe akun, tarif per pcs. |
 | Penggajian | Implemented | Rekap mingguan dari `riwayat_proses`, cetak/simpan pembayaran. |
+| Model Hijab & Stok Hijab | Implemented | Master hijab, stok, riwayat; dipakai sebagai add-on varian penjualan dan produk produksi sendiri (tanpa ukuran). |
+| Pekerjaan Steam mandiri | Implemented | Steam dicatat di `pekerjaan_steam`, tidak terikat batch dan tidak mengubah stok; dasar gaji Steam. |
+| Penjualan | Implemented | Ringkasan, order penjualan (barang keluar per kanal), pengaturan kanal & biaya admin, harga per kanal/ukuran, varian & add-on. |
+| Keuangan | Implemented | Transaksi pemasukan/pengeluaran, aset & penyusutan, saldo awal, snapshot persediaan, tutup buku tahunan. Budget bulanan hanya owner/developer. |
+| Laporan | Implemented sebagian | Laporan keuangan, laporan gaji, aktivitas akun. |
 | Flushing Database | Implemented teknis | Hapus koleksi operasional terpilih, tetapi perlu pembatasan akses ketat. |
 | Tampilan/Bahasa/Profil | Implemented lokal/sebagian | Preferensi tampilan berbasis localStorage; profil terhubung auth. |
 
@@ -57,14 +62,13 @@ Kedua aplikasi menggunakan Firebase project yang sama. Data yang ditulis dari An
 
 | Area | Kondisi Saat Ini | Kebutuhan PRD |
 | --- | --- | --- |
+| Laporan produksi/stok | Belum ada | Laporan produksi, stok kain, stok potongan, barang jadi, barang keluar, reject; export PDF/Excel. |
+| Buyer/retur penjualan | Retur barang keluar ada, buyer/customer belum | Data customer, status pesanan, alur retur lengkap. |
 | Absensi | Coming soon di sidebar | Modul absensi karyawan, jadwal, kehadiran, izin, rekap periode. |
-| Penjualan | Coming soon di sidebar | Order penjualan, buyer/customer, status order, retur. |
 | Pengiriman | Coming soon di sidebar | Jadwal kirim, tracking, link ke barang keluar dan marketplace. |
-| Keuangan | Coming soon + dashboard menunjukkan "Modul keuangan belum tersedia" | Pemasukan, pengeluaran, biaya produksi, laba rugi, arus kas. |
-| Laporan | Coming soon di sidebar | Laporan produksi, stok, penjualan, keuangan, export PDF/Excel. |
 | Integrasi Marketplace | Halaman dummy untuk TikTok Shop/Shopee | OAuth/koneksi akun, sync order, sync stok, mapping SKU ke model/warna/ukuran. |
-| Notifikasi Web | Halaman setting simulasi, belum persist dan belum kirim notifikasi | Preferensi notifikasi tersimpan, integrasi FCM/email/WhatsApp, event produksi/stok. |
-| Security Rules | Tidak terlihat di repo | Rules harus membatasi create/update/delete per role, terutama Android direct write. |
+| Notifikasi | Halaman setting web simulasi (localStorage); Android sudah menerima FCM tetapi belum ada pengirim di web/server | Preferensi notifikasi tersimpan, integrasi FCM/email/WhatsApp, event produksi/stok. |
+| Security Rules | Tidak ada di repo (web maupun Android) | Rules harus membatasi create/update/delete per role, terutama Android direct write. |
 | Audit Log Global | Tersebar di riwayat domain | Audit lintas modul untuk aksi kritis: flush, delete batch, stok manual, barang keluar. |
 | Backup/Restore | Belum ada modul | Export backup Firestore operasional dan restore terkontrol. |
 | Konsistensi UI | Masih ada form/search/toggle custom di beberapa halaman | Standarkan button, dropdown, select, dialog, popover, toggle, table, toast. |
@@ -138,14 +142,14 @@ Semua pengembangan web harus mengikuti sistem UI yang sudah ada:
 ### P1 - Modul Yang Belum Running
 
 - Absensi karyawan: check-in/out, izin, sakit, rekap periode.
-- Keuangan: input biaya, pemasukan, pengeluaran, HPP produksi, laba rugi.
-- Laporan: produksi, stok kain, stok potongan, barang jadi, barang keluar, gaji, reject.
+- Keuangan: dashboard owner (margin, arus kas), rekonsiliasi persediaan dengan HPP produksi.
+- Laporan: produksi, stok kain, stok potongan, barang jadi, barang keluar, reject; export PDF/Excel.
 - Notifikasi: preferensi tersimpan, trigger batch siap proses, stok menipis, batch selesai.
 - Integrasi marketplace tahap 1: mapping SKU dan import order manual/CSV sebelum OAuth penuh.
 
 ### P2 - Ekspansi Operasional
 
-- Penjualan: buyer, order penjualan, status pesanan, retur.
+- Penjualan: data buyer/customer, status pesanan, alur retur lengkap.
 - Pengiriman: jadwal kirim, tracking, kanal marketplace, bukti kirim.
 - Integrasi TikTok Shop/Shopee: OAuth, pull order, push stock, rekonsiliasi.
 - Backup/restore dan export Excel.
@@ -164,9 +168,9 @@ Semua pengembangan web harus mengikuti sistem UI yang sudah ada:
 ## 10. Non-Goals
 
 - Android bukan pengganti ERP web untuk manajemen master data.
-- Web bukan aplikasi POS penuh sampai modul Penjualan diprioritaskan.
+- Web bukan aplikasi POS penuh; Penjualan saat ini berpusat pada pencatatan barang keluar per kanal.
 - Marketplace sync penuh tidak dikerjakan sebelum mapping SKU internal stabil.
-- Keuangan tidak menghitung pajak kompleks pada fase awal.
+- Keuangan tidak menghitung pajak kompleks.
 
 ## 11. Risiko dan Catatan Teknis
 
@@ -174,4 +178,4 @@ Semua pengembangan web harus mengikuti sistem UI yang sudah ada:
 - Beberapa halaman web masih memakai state lokal/dummy; jangan dianggap fitur produksi.
 - Ada potensi drift field antara Android dan web, terutama reject per ukuran dan setoran parsial.
 - Flushing Database memakai password hardcoded di client; ini harus dipindah ke mekanisme admin/server sebelum dipakai di produksi.
-- Git di environment ini terdeteksi dubious ownership, jadi status git perlu dijalankan dengan konfigurasi safe.directory bila diperlukan.
+- Git di environment ini pernah terdeteksi dubious ownership; gunakan `safe.directory` bila perlu.

@@ -6,6 +6,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './config';
+import { pastikanPeriodeTerbuka } from './keuangan';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type { StokKain, StokKainInput, Warna, RiwayatStokKain } from '$lib/types';
 
@@ -60,6 +61,12 @@ export async function getStokKainPage(
   );
 }
 
+function validasiJumlah(jumlah: number, label: string): void {
+  if (!Number.isFinite(jumlah) || jumlah <= 0) {
+    throw new Error(`${label} harus lebih dari 0.`);
+  }
+}
+
 // Ambil satu stok kain by ID
 export async function getStokKainById(id: string): Promise<StokKain | null> {
   const snap = await getDoc(doc(db, COL, id));
@@ -72,11 +79,15 @@ export async function addStokKain(
   data: StokKainInput,
   options?: { pembelianKeuangan?: PembelianKainKeuangan },
 ): Promise<string> {
+  if (!Number.isFinite(data.stok_tersedia) || data.stok_tersedia < 0) {
+    throw new Error('Stok awal kain tidak valid.');
+  }
   const ref = doc(collection(db, COL));
   const transaksiRef =
     options?.pembelianKeuangan && options.pembelianKeuangan.nominal > 0
       ? doc(collection(db, COL_KEUANGAN))
       : null;
+  if (transaksiRef && options?.pembelianKeuangan) await pastikanPeriodeTerbuka(options.pembelianKeuangan.tanggal);
 
   await runTransaction(db, async (transaction) => {
     transaction.set(ref, {
@@ -85,6 +96,19 @@ export async function addStokKain(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    // Stok awal juga dicatat di riwayat supaya saldo kain bisa ditelusuri dari nol.
+    if (data.stok_tersedia > 0) {
+      transaction.set(doc(collection(db, COL, ref.id, 'riwayat')), {
+        tipe: 'restock',
+        jumlah: data.stok_tersedia,
+        stok_sebelum: 0,
+        stok_sesudah: data.stok_tersedia,
+        catatan: 'Stok awal',
+        ...(data.harga_per_unit != null && data.harga_per_unit > 0 ? { harga_per_unit: data.harga_per_unit } : {}),
+        timestamp: serverTimestamp(),
+      });
+    }
 
     if (transaksiRef && options?.pembelianKeuangan) {
       transaction.set(transaksiRef, transaksiBahanBakuPayload({
@@ -124,12 +148,14 @@ export async function restockKain(
     pembelianKeuangan?: PembelianKainKeuangan;
   },
 ): Promise<void> {
+  validasiJumlah(tambahJumlah, 'Jumlah restock');
   const ref = doc(db, COL, id);
   const riwayatRef = doc(collection(db, COL, id, 'riwayat'));
   const transaksiRef =
     options?.pembelianKeuangan && options.pembelianKeuangan.nominal > 0
       ? doc(collection(db, COL_KEUANGAN))
       : null;
+  if (transaksiRef && options?.pembelianKeuangan) await pastikanPeriodeTerbuka(options.pembelianKeuangan.tanggal);
   const catatan = options?.catatan;
   const tanggalBeli = options?.tanggal_beli;
   const supplier = options?.supplier;
@@ -188,6 +214,7 @@ export async function updateStokKain(
 
 // Kurangi stok (dipanggil saat order produksi dibuat)
 export async function kurangiStokKain(id: string, jumlah: number): Promise<void> {
+  validasiJumlah(jumlah, 'Jumlah kain');
   const ref = doc(db, COL, id);
   await runTransaction(db, async (transaction) => {
     const snap = await transaction.get(ref);

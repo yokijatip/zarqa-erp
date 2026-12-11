@@ -369,7 +369,7 @@
     errorMsg = null;
     try {
       const [firstPage, models] = await Promise.all([
-        getStokBarangJadi(),
+        barangJadiCache.get(force),
         modelBajuCache.get(force),
       ]);
       modelList = models.filter((model) => model.aktif);
@@ -972,7 +972,7 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    <div class="min-h-0 max-h-[60vh] space-y-4 overflow-y-auto pr-2">
+    <div class="min-h-0 space-y-4">
       <!-- Pilih model -->
       <div>
         <label class="mb-1.5 block text-sm font-medium text-gray-700" for="tambah-model">

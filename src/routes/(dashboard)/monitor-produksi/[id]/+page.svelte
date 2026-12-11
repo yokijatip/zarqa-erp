@@ -222,20 +222,29 @@
   );
 
   let currentAction = $derived(batch ? getAction(batch) : null);
-  let combinedRiwayat = $derived(
-    [...sourceCuttingRiwayat, ...riwayat].sort((a, b) => {
-      const ta = a.timestamp?.toMillis
-        ? a.timestamp.toMillis()
-        : a.timestamp
-          ? new Date(a.timestamp as any).getTime()
-          : 0;
-      const tb = b.timestamp?.toMillis
-        ? b.timestamp.toMillis()
-        : b.timestamp
-          ? new Date(b.timestamp as any).getTime()
-          : 0;
-      return ta - tb;
-    }),
+  function toMs(t: any): number {
+    return t?.toMillis ? t.toMillis() : t ? new Date(t).getTime() : 0;
+  }
+  // Riwayat batch ini saja, urut waktu.
+  let ownRiwayat = $derived([...riwayat].sort((x, y) => toMs(x.timestamp) - toMs(y.timestamp)));
+  // Riwayat cutting dari batch sumber, dipisah per batch sumber (bukan dicampur
+  // ke riwayat batch ini) dan hanya menampilkan pcs yang dipakai batch ini.
+  let sumberGroups = $derived(
+    sourceCuttingBatches.map((sb) => ({
+      batch: sb,
+      // Data lama bisa berisi lot terduplikasi (total melebihi pcs batch):
+      // dalam kasus itu jumlah "dipakai" tidak ditampilkan agar tidak menyesatkan.
+      dipakai:
+        (batch?.sumber_cutting ?? []).reduce((n, x) => n + (x.jumlah_pcs ?? 0), 0) >
+        (batch?.total_pcs ?? 0)
+          ? 0
+          : (batch?.sumber_cutting ?? [])
+              .filter((x) => x.batch_id === sb.id)
+              .reduce((n, x) => n + (x.jumlah_pcs ?? 0), 0),
+      items: sourceCuttingRiwayat
+        .filter((x) => (x as any).__sumber_id === sb.id)
+        .sort((x, y) => toMs(x.timestamp) - toMs(y.timestamp)),
+    })),
   );
 
   const MANAGE_ROLES: UserRole[] = ["admin_gudang", "owner", "developer"];
@@ -962,7 +971,7 @@
       sourceIds.map((sourceId) => getRiwayatBatch(sourceId).catch(() => [])),
     );
     sourceCuttingRiwayat = histories
-      .flat()
+      .flatMap((list, i) => list.map((x) => ({ ...x, __sumber_id: sourceIds[i] })))
       .filter(
         (item) =>
           item.status_ke === "CUTTING_IN_PROGRESS" ||
@@ -1329,7 +1338,7 @@
       >
         Riwayat Proses
       </p>
-      {#if combinedRiwayat.length === 0}
+      {#if ownRiwayat.length === 0 && sumberGroups.length === 0}
         <p class="text-center text-xs text-gray-400 py-6">Belum ada riwayat</p>
       {:else}
         <div class="relative">
@@ -1338,7 +1347,7 @@
             class="absolute left-[11px] top-3 bottom-3 w-px bg-gray-100"
           ></div>
           <div class="space-y-5">
-            {#each combinedRiwayat as r}
+            {#each ownRiwayat as r}
               <div class="relative flex gap-3">
                 <div
                   class="relative z-10 mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 border-gray-200 bg-white"
@@ -1375,7 +1384,11 @@
                   <div
                     class="mt-1 flex flex-wrap gap-2 text-[11px] text-gray-500"
                   >
-                    <span>{r.pcs_berhasil} pcs berhasil</span>
+                    {#if r.tipe !== "setor_proses" && r.tipe !== "edit_kuantitas" && r.status_ke.endsWith("_IN_PROGRESS") && r.status_dari !== r.status_ke}
+                      <span>Mulai dikerjakan · target {r.pcs_berhasil} pcs</span>
+                    {:else}
+                      <span>{r.pcs_berhasil} pcs berhasil</span>
+                    {/if}
                     {#if r.pcs_reject > 0}
                       <button
                         type="button"
@@ -1396,6 +1409,33 @@
             {/each}
           </div>
         </div>
+        {#if ownRiwayat.length === 0}
+          <p class="py-3 text-center text-xs text-gray-400">Belum ada proses di batch ini</p>
+        {/if}
+        {#if sumberGroups.length > 0}
+          <div class="mt-6 border-t border-gray-100 pt-4">
+            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-400">Asal potongan (cutting)</p>
+            <p class="mb-3 text-[11px] text-gray-400">Riwayat cutting dari batch lain yang potongannya dipakai batch ini.</p>
+            <div class="space-y-3">
+              {#each sumberGroups as g}
+                <details class="rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2">
+                  <summary class="cursor-pointer text-[11px] font-medium text-gray-600">
+                    Cutting {formatDateTime(g.batch.createdAt)} · {g.batch.nama_warna ?? g.batch.nama_model}
+                    {#if g.dipakai > 0}<span class="text-gray-400"> · dipakai {g.dipakai} pcs</span>{/if}
+                  </summary>
+                  <div class="mt-2 space-y-2">
+                    {#each g.items as r}
+                      <div class="text-[11px] text-gray-500">
+                        <span class="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold {STATUS_STYLE[r.status_ke]}">{STATUS_LABEL[r.status_ke]}</span>
+                        <span class="ml-1">{formatDateTime(r.timestamp)} · {displayRiwayatWorkerName(r)} · {r.pcs_berhasil} pcs</span>
+                      </div>
+                    {/each}
+                  </div>
+                </details>
+              {/each}
+            </div>
+          </div>
+        {/if}
       {/if}
     </div>
   </div>

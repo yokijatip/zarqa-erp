@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { page } from "$app/stores";
   import { currentUser, userRole } from "$lib/stores/auth.store";
-  import { getRiwayatBarangKeluarByPeriod, getStokBarangJadi } from "$lib/firebase/barang-jadi";
-  import { getKaryawanList } from "$lib/firebase/karyawan";
-  import { getModelBajuList } from "$lib/firebase/model-baju";
-  import { getStokHijabList } from "$lib/firebase/stok-hijab";
-  import { stokKainCache } from "$lib/stores/data-cache.svelte";
+          import {
+    stokKainCache, barangJadiCache, modelBajuCache, stokHijabCache, karyawanCache,
+    kasKeluarCache, kasTransaksiCache, kasGajiCache, asetCache, saldoAwalCache, tutupBukuCache,
+    invalidateKeuanganCaches,
+  } from "$lib/stores/data-cache.svelte";
   import {
     addAsetPerusahaan,
     addTransaksiKeuangan,
@@ -31,8 +32,22 @@
     updateAsetPerusahaan,
     updateTransaksiKeuangan,
   } from "$lib/firebase/keuangan";
-  import { getPembayaranGajiPeriode, type PembayaranGajiRecord } from "$lib/firebase/penggajian";
+  import type { PembayaranGajiRecord } from "$lib/firebase/penggajian";
   import { type DateRange, getPeriodRange } from "$lib/period";
+  import {
+    barisKasPeriode,
+    buildManualLines,
+    buildPayrollLines,
+    buildSalesLines,
+    filterBaris,
+    gabungkanBaris,
+    hitungGajiRegulerEstimasi,
+    hitungKas,
+    hitungLabaRugi,
+    labelPeriode,
+    toDate,
+    type FinanceLine,
+  } from "$lib/finance/ledger";
   import type {
     AsetPerusahaan,
     BarangKeluar,
@@ -77,29 +92,8 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { Chart, registerables } from "chart.js";
   Chart.register(...registerables);
-
-  type FinanceLine = {
-    source: "penjualan" | "manual" | "gaji";
-    id?: string;
-    tanggal: Date | null;
-    tipe: TipeTransaksiKeuangan;
-    kategori: string;
-    deskripsi: string;
-    nominal: number;
-    nilaiBruto?: number;
-    biayaAdmin?: number;
-    kanal?: string;
-    jenisGaji?: "produksi" | "reguler";
-    karyawanUid?: string;
-    hpp?: number;
-    labaKotor?: number;
-    referensi?: string;
-    isInventoryPurchase?: boolean;
-    isAssetPurchase?: boolean;
-    isNonProfitIncome?: boolean;
-    isEquityDistribution?: boolean;
-    isLocked?: boolean;
-  };
+  // Operate: tanpa animasi grafik, angka langsung terbaca dan hasil capture stabil.
+  Chart.defaults.animation = false;
 
   type InventoryDetail = {
     ukuran: string;
@@ -293,197 +287,19 @@
     return "ringkasan";
   });
 
-  let salesLines = $derived.by<FinanceLine[]>(() => {
-    const lines: FinanceLine[] = [];
-    for (const keluar of barangKeluar) {
-      const items = normalizeBarangKeluarItems(keluar).filter(
-        (item) => item.status !== "pending",
-      );
-      let pendapatan = 0;
-      let nilaiBruto = 0;
-      let biayaAdmin = 0;
-      let hpp = 0;
-      let totalPcs = 0;
-      const modelNames = new Set<string>();
-      for (const item of items) {
-        const model =
-          modelMap.get(item.model_id) ??
-          modelNameMap.get(item.nama_model.toLowerCase());
-        if (item.status === "pending") continue;
+  // Semua angka kas/laba dihitung di $lib/finance/ledger.ts supaya sama dengan Dashboard.
+  const konteksKas = $derived({ saldoAwal, tutupBuku: tutupBukuList });
+  let salesLines = $derived(buildSalesLines(barangKeluar, modelList));
+  let manualLines = $derived(buildManualLines(transaksiManual));
+  let payrollLines = $derived(buildPayrollLines(pembayaranGaji));
+  let allLines = $derived(gabungkanBaris(salesLines, manualLines, payrollLines));
 
-        if (item.jenis_produk === "hijab") {
-          const pcs = Math.max(0, item.total_pcs);
-          const hargaJual = Math.max(0, item.harga_jual_per_pcs ?? 0);
-          const biayaAdminPersen = Math.min(100, Math.max(0, item.biaya_admin_persen ?? 0));
-          const hargaBersih = Math.max(
-            0,
-            item.harga_jual_bersih_per_pcs ?? hargaJual * (1 - biayaAdminPersen / 100),
-          );
-          nilaiBruto += pcs * hargaJual;
-          pendapatan += pcs * hargaBersih;
-          biayaAdmin += pcs * Math.max(0, hargaJual - hargaBersih);
-          hpp += pcs * Math.max(0, item.harga_produksi_per_pcs ?? 0);
-          totalPcs += pcs;
-          modelNames.add(item.nama_model);
-          continue;
-        }
+  let reportLines = $derived(filterBaris(allLines, reportDateRange));
+  let overviewLines = $derived(filterBaris(allLines, overviewDateRange));
 
-        item.detail_keluar.forEach((detail) => {
-          const hargaJual = detail.harga_jual && detail.harga_jual > 0
-            ? detail.harga_jual
-            : hargaJualUntukUkuran(model, detail.ukuran);
-          const biayaAdminPersen = Math.min(100, Math.max(0, detail.biaya_admin_persen ?? item.biaya_admin_persen ?? 0));
-          const hargaBersih = detail.harga_jual_bersih != null
-            ? detail.harga_jual_bersih
-            : hargaJual * (1 - biayaAdminPersen / 100);
-          nilaiBruto += detail.jumlah_pcs * hargaJual;
-          pendapatan += detail.jumlah_pcs * hargaBersih;
-          biayaAdmin += detail.jumlah_pcs * Math.max(0, hargaJual - hargaBersih);
-          hpp += detail.jumlah_pcs * (detail.harga_produksi && detail.harga_produksi > 0 ? detail.harga_produksi : hargaProduksiUntukUkuran(model, detail.ukuran));
-        });
-        totalPcs += item.total_pcs;
-        modelNames.add(item.nama_model);
-      }
-      if (totalPcs <= 0) continue;
-
-      const tujuan = keluar.tujuan || items[0]?.tujuan || "-";
-      const modelText =
-        modelNames.size <= 1
-          ? [...modelNames][0] ?? keluar.nama_model
-          : `${modelNames.size} model`;
-      lines.push({
-        source: "penjualan",
-        tanggal: toDate(keluar.tanggal_keluar),
-        tipe: "pemasukan",
-        kategori: "Penjualan",
-        deskripsi: `List barang keluar ke ${tujuan}: ${modelText} (${totalPcs} pcs)`,
-        nominal: pendapatan,
-        nilaiBruto,
-        biayaAdmin,
-        kanal: tujuan,
-        hpp,
-        labaKotor: pendapatan - hpp,
-        referensi: keluar.id,
-      });
-    }
-    return lines;
-  });
-
-  let manualLines = $derived<FinanceLine[]>(
-    transaksiManual.map((trx) => ({
-      source: "manual",
-      id: trx.id,
-      tanggal: toDate(trx.tanggal),
-      tipe: trx.tipe,
-      kategori: kategoriLabel(trx.tipe, trx.kategori),
-      deskripsi: trx.deskripsi,
-      nominal: trx.nominal,
-      referensi: trx.referensi,
-      isInventoryPurchase: trx.tipe === "pengeluaran" && trx.kategori !== "aset" && (trx.kategori === "bahan_baku" || trx.jenis_transaksi === "pembelian_persediaan"),
-      isAssetPurchase: trx.tipe === "pengeluaran" && (trx.kategori === "aset" || trx.jenis_transaksi === "pembelian_aset"),
-      isNonProfitIncome: trx.tipe === "pemasukan" && (trx.dampak_laba_rugi === false || !transaksiBerdampakLabaRugi(trx.tipe, trx.kategori)),
-      isEquityDistribution: trx.tipe === "pengeluaran" && trx.kategori === "pembagian_laba",
-      isLocked: trx.tipe === "pengeluaran" && trx.kategori === "pembagian_laba" && (trx.referensi ?? "").startsWith("tutup_buku:"),
-    })),
-  );
-
-  let payrollLines = $derived<FinanceLine[]>(
-    pembayaranGaji.map((gaji) => ({
-      source: "gaji",
-      id: gaji.id,
-      tanggal: gaji.created_at ? toDate(gaji.created_at) : new Date(gaji.periode_end),
-      tipe: "pengeluaran",
-      kategori: "Gaji",
-      deskripsi: `Gaji ${gaji.karyawan_nama} (${gaji.divisi})`,
-      nominal: gaji.total_gaji,
-      jenisGaji: ["Cutting", "Jahit", "Steam"].includes(gaji.divisi) ? "produksi" : "reguler",
-      karyawanUid: gaji.karyawan_uid,
-      referensi: gaji.id,
-    })),
-  );
-
-  let allLines = $derived.by(() =>
-    [...salesLines, ...manualLines, ...payrollLines].sort(
-      (a, b) => (b.tanggal?.getTime() ?? 0) - (a.tanggal?.getTime() ?? 0),
-    ),
-  );
-
-  let reportLines = $derived(allLines.filter((line) => inDateRange(line.tanggal, reportDateRange)));
-  let overviewLines = $derived(allLines.filter((line) => inDateRange(line.tanggal, overviewDateRange)));
-  let overviewSummary = $derived.by(() => {
-    const saldoAwalKas = saldoKasPembukaUntukRange(overviewDateRange);
-    const cashLines = overviewLines.filter((line) => isCashMovementAfterCutover(line.tanggal));
-    const penjualan = overviewLines.filter((line) => line.source === "penjualan").reduce((sum, line) => sum + line.nominal, 0);
-    const biayaAdmin = overviewLines.filter((line) => line.source === "penjualan").reduce((sum, line) => sum + (line.biayaAdmin ?? 0), 0);
-    const pemasukanManual = overviewLines
-      .filter((line) => line.source === "manual" && line.tipe === "pemasukan" && !line.isNonProfitIncome)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pemasukanKasManual = cashLines
-      .filter((line) => line.source === "manual" && line.tipe === "pemasukan")
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pemasukanKasNonPendapatan = cashLines
-      .filter((line) => line.source === "manual" && line.tipe === "pemasukan" && line.isNonProfitIncome)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pemasukanKasPenjualan = cashLines
-      .filter((line) => line.source === "penjualan")
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pemasukan = pemasukanKasPenjualan + pemasukanKasManual;
-    const hpp = overviewLines.filter((line) => line.source === "penjualan").reduce((sum, line) => sum + (line.hpp ?? 0), 0);
-    const pengeluaranOperasional = overviewLines
-      .filter((line) => line.source === "manual" && line.tipe === "pengeluaran" && !line.isInventoryPurchase && !line.isAssetPurchase && !line.isEquityDistribution)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pembelianPersediaan = overviewLines
-      .filter((line) => line.isInventoryPurchase)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pembelianAset = overviewLines
-      .filter((line) => line.isAssetPurchase)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const gajiTerbayar = overviewLines
-      .filter((line) => line.source === "gaji")
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const gajiReguler = overviewLines
-      .filter((line) => line.source === "gaji" && line.jenisGaji === "reguler")
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pengeluaran = pengeluaranOperasional + gajiReguler;
-    const penyusutanAset = asetList.reduce((sum, aset) => sum + hitungPenyusutanPeriode(aset, overviewDateRange), 0);
-    const labaKotor = penjualan - hpp;
-    const kasPengeluaranOperasional = cashLines
-      .filter((line) => line.source === "manual" && line.tipe === "pengeluaran" && !line.isInventoryPurchase && !line.isAssetPurchase && !line.isEquityDistribution)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const kasPembelianPersediaan = cashLines
-      .filter((line) => line.isInventoryPurchase)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const kasPembelianAset = cashLines
-      .filter((line) => line.isAssetPurchase)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const kasGajiTerbayar = cashLines
-      .filter((line) => line.source === "gaji")
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pembagianLabaKas = cashLines
-      .filter((line) => line.isEquityDistribution)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const kasTercatat = saldoAwalKas + pemasukan - kasPengeluaranOperasional - kasPembelianPersediaan - kasPembelianAset - kasGajiTerbayar - pembagianLabaKas;
-    return {
-      penjualan,
-      biayaAdmin,
-      pemasukanManual,
-      pemasukanKasNonPendapatan,
-      pemasukan,
-      hpp,
-      pengeluaran,
-      pembelianPersediaan,
-      pembelianAset,
-      gajiReguler,
-      saldoAwalKas,
-      kasTercatat,
-      kasMasuk: pemasukan,
-      pembagianLabaKas,
-      penyusutanAset,
-      labaKotor,
-      marginKotor: penjualan > 0 ? Math.round((labaKotor / penjualan) * 100) : 0,
-      labaBersih: penjualan + pemasukanManual - hpp - pengeluaran - penyusutanAset,
-    };
-  });
+  let overviewKas = $derived(hitungKas(allLines, overviewDateRange, konteksKas));
+  let overviewGajiRows = $derived(hitungGajiRegulerEstimasi(karyawanList, overviewDateRange));
+  let overviewLaba = $derived(hitungLabaRugi(overviewLines, overviewDateRange, asetList, overviewGajiRows));
 
   let filteredLines = $derived.by(() => {
     let list = allLines.filter((line) => inDateRange(line.tanggal, transactionDateRange));
@@ -520,47 +336,16 @@
     reportLines.filter((line) => line.tipe === "pengeluaran"),
   );
 
+  let reportKas = $derived(hitungKas(allLines, reportDateRange, konteksKas));
+  let regularSalaryRows = $derived(hitungGajiRegulerEstimasi(karyawanList, reportDateRange));
+  let reportLaba = $derived(hitungLabaRugi(reportLines, reportDateRange, asetList, regularSalaryRows));
+
   let summary = $derived.by(() => {
-    const saldoAwalKas = saldoKasPembukaUntukRange(reportDateRange);
-    const reportSalesLines = reportLines.filter((line) => line.source === "penjualan");
-    const reportManualLines = reportLines.filter((line) => line.source === "manual");
-    const reportPayrollLines = reportLines.filter((line) => line.source === "gaji");
-    const cashSalesLines = reportSalesLines.filter((line) => isCashMovementAfterCutover(line.tanggal));
-    const cashManualLines = reportManualLines.filter((line) => isCashMovementAfterCutover(line.tanggal));
-    const cashPayrollLines = reportPayrollLines.filter((line) => isCashMovementAfterCutover(line.tanggal));
-    const penjualan = reportSalesLines.reduce((sum, line) => sum + line.nominal, 0);
-    const biayaAdmin = reportSalesLines.reduce((sum, line) => sum + (line.biayaAdmin ?? 0), 0);
-    const hpp = reportSalesLines.reduce((sum, line) => sum + (line.hpp ?? 0), 0);
-    const pemasukanManual = reportManualLines.filter((line) => line.tipe === "pemasukan" && !line.isNonProfitIncome).reduce((sum, line) => sum + line.nominal, 0);
-    const pemasukanKasNonPendapatan = cashManualLines
-      .filter((line) => line.tipe === "pemasukan" && line.isNonProfitIncome)
+    const laba = reportLaba;
+    const kas = reportKas;
+    const pemasukanKasNonPendapatan = reportLines
+      .filter((line) => line.source === "manual" && line.tipe === "pemasukan" && line.isNonProfitIncome)
       .reduce((sum, line) => sum + line.nominal, 0);
-    const pengeluaranOperasional = reportManualLines
-      .filter((line) => line.tipe === "pengeluaran" && !line.isInventoryPurchase && !line.isAssetPurchase && !line.isEquityDistribution)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pembelianPersediaan = reportManualLines.filter((line) => line.isInventoryPurchase).reduce((sum, line) => sum + line.nominal, 0);
-    const pembelianAset = reportManualLines.filter((line) => line.isAssetPurchase).reduce((sum, line) => sum + line.nominal, 0);
-    const gajiTerbayar = reportPayrollLines.reduce((sum, line) => sum + line.nominal, 0);
-    const gajiProduksiTerbayar = reportPayrollLines.filter((line) => line.jenisGaji === "produksi").reduce((sum, line) => sum + line.nominal, 0);
-    const gajiRegulerTerbayar = reportPayrollLines.filter((line) => line.jenisGaji === "reguler").reduce((sum, line) => sum + line.nominal, 0);
-    const paidRegularUids = new Set(reportPayrollLines.filter((line) => line.jenisGaji === "reguler").map((line) => line.karyawanUid));
-    const gajiRegulerEstimasi = regularSalaryRows.filter((line) => !paidRegularUids.has(line.uid)).reduce((sum, line) => sum + line.nominal, 0);
-    const totalBebanGaji = gajiRegulerTerbayar + gajiRegulerEstimasi;
-    const pembelianAsetKas = cashManualLines.filter((line) => line.isAssetPurchase).reduce((sum, line) => sum + line.nominal, 0);
-    const pengeluaranOperasionalKas = cashManualLines
-      .filter((line) => line.tipe === "pengeluaran" && !line.isInventoryPurchase && !line.isAssetPurchase && !line.isEquityDistribution)
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const pembelianPersediaanKas = cashManualLines.filter((line) => line.isInventoryPurchase).reduce((sum, line) => sum + line.nominal, 0);
-    const gajiTerbayarKas = cashPayrollLines.reduce((sum, line) => sum + line.nominal, 0);
-    const pembagianLabaKas = cashManualLines.filter((line) => line.isEquityDistribution).reduce((sum, line) => sum + line.nominal, 0);
-    const totalPengeluaranKas = pengeluaranOperasionalKas + pembelianPersediaanKas + pembelianAsetKas + gajiTerbayarKas + pembagianLabaKas;
-    const kasMasukPenjualan = cashSalesLines.reduce((sum, line) => sum + line.nominal, 0);
-    const kasMasukManual = cashManualLines.filter((line) => line.tipe === "pemasukan").reduce((sum, line) => sum + line.nominal, 0);
-    const kasMasuk = kasMasukPenjualan + kasMasukManual;
-    const penyusutanAset = asetList.reduce((sum, aset) => sum + hitungPenyusutanPeriode(aset, reportDateRange), 0);
-    const labaKotor = penjualan - hpp;
-    const labaBersih = labaKotor + pemasukanManual - pengeluaranOperasional - totalBebanGaji - penyusutanAset;
-    const kasTercatat = saldoAwalKas + kasMasuk - totalPengeluaranKas;
     const totalAset = asetList.reduce((sum, aset) => sum + hitungNilaiBukuAset(aset), 0);
     const gudangProduksi = stokBarangJadi.reduce((sum, stok) => {
       const model = modelMap.get(stok.model_id) ?? modelNameMap.get(stok.nama_model.toLowerCase());
@@ -572,36 +357,35 @@
     }, 0);
     const gudangKain = stokKainList.reduce((sum, kain) => sum + kain.stok_tersedia * (kain.harga_per_unit ?? 0), 0);
     const gudangHijab = stokHijabList.reduce((sum, hijab) => sum + hijab.stok_tersedia * (hijab.harga_per_unit ?? 0), 0);
-    const marginKotor = penjualan > 0 ? Math.round((labaKotor / penjualan) * 100) : 0;
     return {
-      penjualan,
-      biayaAdmin,
-      hpp,
-      pemasukanManual,
+      penjualan: laba.penjualan,
+      biayaAdmin: laba.biayaAdmin,
+      hpp: laba.hpp,
+      pemasukanManual: laba.pemasukanLain,
       pemasukanKasNonPendapatan,
-      pengeluaranOperasional,
-      pembelianAset,
-      pembelianAsetKas,
-      pembelianPersediaan,
-      gajiTerbayar,
-      gajiProduksiTerbayar,
-      gajiRegulerTerbayar,
-      gajiRegulerEstimasi,
-      totalBebanGaji,
-      totalPengeluaranKas,
-      pembagianLabaKas,
-      kasMasuk,
-      saldoAwalKas,
-      labaKotor,
-      labaBersih,
-      kasTercatat,
-      penyusutanAset,
+      pengeluaranOperasional: laba.bebanOperasional,
+      pembelianAset: kas.keluarAset,
+      pembelianAsetKas: kas.keluarAset,
+      pembelianPersediaan: kas.keluarBahanBaku,
+      gajiTerbayar: laba.gajiRegulerTerbayar + laba.gajiProduksiTerbayar,
+      gajiProduksiTerbayar: laba.gajiProduksiTerbayar,
+      gajiRegulerTerbayar: laba.gajiRegulerTerbayar,
+      gajiRegulerEstimasi: laba.gajiRegulerEstimasi,
+      totalBebanGaji: laba.totalBebanGaji,
+      totalPengeluaranKas: kas.keluar,
+      pembagianLabaKas: kas.keluarPembagianLaba,
+      kasMasuk: kas.masuk,
+      saldoAwalKas: kas.saldoAwal,
+      labaKotor: laba.labaKotor,
+      labaBersih: laba.labaBersih,
+      kasTercatat: kas.saldoAkhir,
+      penyusutanAset: laba.penyusutan,
       totalAset,
       gudangProduksi,
       gudangJual,
       gudangKain,
       gudangHijab,
-      marginKotor,
+      marginKotor: laba.marginKotor,
       transaksi: allLines.length,
     };
   });
@@ -884,37 +668,33 @@
       (closingSummary.pembagianLaba === 0 || eligibleDistributionEmployees.length > 0),
   );
 
-  let regularSalaryRows = $derived.by(() =>
-    karyawanList
-      .filter((karyawan) => {
-        const isProduction = ["kepala_cutting", "kepala_jahit", "kepala_steam"].includes(karyawan.role);
-        return !isProduction && karyawan.role !== "owner" && (karyawan.status_kerja ?? "aktif") === "aktif" && (karyawan.gaji_pokok ?? 0) > 0;
-      })
-      .map((karyawan) => ({
-        uid: karyawan.uid,
-        nama: karyawan.name,
-        role: karyawan.role,
-        tipe: karyawan.tipe_penggajian ?? "bulanan",
-        nominal: estimateSalaryForRange(karyawan.gaji_pokok ?? 0, karyawan.tipe_penggajian ?? "bulanan", reportDateRange),
-      }))
-      .filter((row) => row.nominal > 0),
-  );
-
+  // Arus kas per hari (periode pendek) atau per bulan (periode panjang / "Semua").
   let cashflowChartRows = $derived.by(() => {
+    const barisKas = barisKasPeriode(allLines, overviewDateRange, konteksKas);
+    const spanHari = overviewDateRange
+      ? (overviewDateRange.end.getTime() - overviewDateRange.start.getTime()) / 86_400_000
+      : Infinity;
+    const perBulan = spanHari > 45;
     const map = new Map<string, { label: string; pemasukan: number; pengeluaran: number }>();
-    for (const line of overviewLines.filter((item) => isCashMovementAfterCutover(item.tanggal))) {
+    for (const line of barisKas) {
       const date = line.tanggal;
       if (!date) continue;
-      const key = date.toISOString().slice(0, 10);
-      const label = date.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const key = perBulan
+        ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}`
+        : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+      const label = perBulan
+        ? date.toLocaleDateString("id-ID", { month: "short", year: "2-digit" })
+        : date.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
       const row = map.get(key) ?? { label, pemasukan: 0, pengeluaran: 0 };
-      if (line.tipe === "pemasukan") row.pemasukan += line.nominal;
+      const arus = line.source === "penjualan" ? line.nominal : line.tipe === "pemasukan" ? line.nominal : 0;
+      if (arus > 0) row.pemasukan += arus;
       else row.pengeluaran += line.nominal;
       map.set(key, row);
     }
     return [...map.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-10)
+      .slice(perBulan ? -12 : -14)
       .map(([, value]) => value);
   });
 
@@ -930,18 +710,63 @@
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   });
 
+  // Uang keluar per kategori (basis kas) pada periode laporan.
   let expenseBreakdown = $derived.by(() => {
     const map = new Map<string, number>();
-    for (const line of reportLines.filter((item) => item.source === "manual" && item.tipe === "pengeluaran" && !item.isInventoryPurchase && !item.isAssetPurchase && !item.isEquityDistribution)) {
-      map.set(line.kategori, (map.get(line.kategori) ?? 0) + line.nominal);
+    const tambah = (label: string, nominal: number) => map.set(label, (map.get(label) ?? 0) + nominal);
+    for (const line of barisKasPeriode(allLines, reportDateRange, konteksKas)) {
+      if (line.source === "penjualan") continue;
+      if (line.source === "gaji") {
+        tambah(line.jenisGaji === "produksi" ? "Gaji Produksi (Cutting/Jahit/Steam)" : "Gaji Karyawan Reguler", line.nominal);
+      } else if (line.tipe === "pengeluaran") {
+        tambah(line.kategori, line.nominal);
+      }
     }
-    if (summary.totalBebanGaji > 0) {
-      map.set("Gaji Karyawan Reguler", (map.get("Gaji Karyawan Reguler") ?? 0) + summary.totalBebanGaji);
+    return [...map.entries()].filter(([, total]) => total > 0).sort((a, b) => b[1] - a[1]);
+  });
+
+  type PeringatanKeuangan = { level: "error" | "warn"; judul: string; teks: string };
+  const peringatanData = $derived.by<PeringatanKeuangan[]>(() => {
+    if (loading) return [];
+    const list: PeringatanKeuangan[] = [];
+    if (!overviewKas.punyaSaldoPembuka) {
+      list.push({
+        level: "warn",
+        judul: "Saldo awal belum diisi.",
+        teks: "Kas dihitung dari nol sehingga bisa tampil negatif. Isi saldo kas saat mulai memakai sistem di panel \"Saldo Awal\".",
+      });
+    } else if (overviewKas.saldoAkhir < 0) {
+      list.push({
+        level: "error",
+        judul: "Saldo kas negatif.",
+        teks: "Uang keluar yang tercatat lebih besar dari saldo awal + uang masuk. Periksa saldo awal dan transaksi yang belum tercatat.",
+      });
     }
-    if (summary.penyusutanAset > 0) {
-      map.set("Penyusutan Aset", (map.get("Penyusutan Aset") ?? 0) + summary.penyusutanAset);
+    const penjualanPeriode = overviewLines.filter((line) => line.source === "penjualan");
+    const tanpaHarga = penjualanPeriode.filter((line) => line.nominal <= 0).length;
+    if (tanpaHarga > 0) {
+      list.push({
+        level: "warn",
+        judul: `${tanpaHarga} penjualan belum punya harga jual.`,
+        teks: "Isi harga jual di Model Baju supaya penjualan dan laba terhitung.",
+      });
     }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+    const tanpaHpp = penjualanPeriode.filter((line) => line.nominal > 0 && (line.hpp ?? 0) <= 0).length;
+    if (tanpaHpp > 0) {
+      list.push({
+        level: "warn",
+        judul: `${tanpaHpp} penjualan belum punya HPP (harga produksi).`,
+        teks: "Laba kotor jadi terlalu besar. Isi harga produksi di Model Baju.",
+      });
+    }
+    if (overviewLaba.penjualanKotor > 0 && overviewLaba.biayaAdmin / overviewLaba.penjualanKotor > 0.3) {
+      list.push({
+        level: "warn",
+        judul: `Biaya admin marketplace ${Math.round((overviewLaba.biayaAdmin / overviewLaba.penjualanKotor) * 100)}% dari penjualan kotor.`,
+        teks: "Angka ini tinggi. Cek persen biaya admin tiap kanal di Penjualan > Pengaturan.",
+      });
+    }
+    return list;
   });
 
   $effect(() => {
@@ -954,8 +779,8 @@
       data: {
         labels: cashflowChartRows.map((row) => row.label),
         datasets: [
-          { label: "Masuk", data: cashflowChartRows.map((row) => row.pemasukan), backgroundColor: "#22c55e", borderRadius: 4 },
-          { label: "Keluar", data: cashflowChartRows.map((row) => row.pengeluaran), backgroundColor: "#ef4444", borderRadius: 4 },
+          { label: "Masuk", data: cashflowChartRows.map((row) => row.pemasukan), backgroundColor: "#2f7d4f", borderRadius: 4 },
+          { label: "Keluar", data: cashflowChartRows.map((row) => row.pengeluaran), backgroundColor: "#b3382c", borderRadius: 4 },
         ],
       },
       options: {
@@ -983,7 +808,7 @@
         datasets: [{
           label: "Nilai",
           data: [summary.penjualan, summary.hpp, summary.pengeluaranOperasional, summary.totalBebanGaji, summary.penyusutanAset, summary.labaBersih],
-          backgroundColor: ["#22c55e", "#f97316", "#ef4444", "#3b82f6", "#a855f7", summary.labaBersih >= 0 ? "#111827" : "#b91c1c"],
+          backgroundColor: ["#2f7d4f", "#8a4b2a", "#b3382c", "#2d4a9a", "#c79a62", summary.labaBersih >= 0 ? "#1d2b53" : "#b3382c"],
           borderRadius: 4,
         }],
       },
@@ -999,73 +824,6 @@
     });
   });
 
-  function estimateSalaryForRange(nominal: number, tipe: string, range: DateRange | null): number {
-    if (!range) return nominal;
-    const days = Math.max(1, Math.ceil((range.end.getTime() - range.start.getTime()) / 86_400_000) + 1);
-    if (tipe === "harian") return nominal * days;
-    if (tipe === "mingguan") return nominal * Math.ceil(days / 7);
-    if (tipe === "tahunan") return Math.round((nominal / 365) * days);
-    return Math.round((nominal / 30) * days);
-  }
-
-  function normalizeBarangKeluarItems(keluar: BarangKeluar): BarangKeluarItem[] {
-    if (keluar.items?.length) return keluar.items;
-    return [
-      {
-        model_id: keluar.model_id,
-        nama_model: keluar.nama_model,
-        nama_warna: keluar.nama_warna,
-        kode_hex_warna: keluar.kode_hex_warna,
-        detail_keluar: keluar.detail_keluar,
-        total_pcs: keluar.total_pcs,
-        status: "keluar",
-        tujuan: keluar.tujuan,
-        nama_reseller: keluar.nama_reseller,
-        keterangan: keluar.keterangan,
-      },
-    ];
-  }
-
-  function toDate(value: any): Date | null {
-    if (!value) return null;
-    const date = value.toDate ? value.toDate() : new Date(value);
-    return Number.isNaN(date.getTime()) ? null : date;
-  }
-
-  function saldoKasPembukaUntukRange(range: DateRange): number {
-    if (!range) return saldoAwal?.saldo_kas ?? 0;
-
-    const startDay = new Date(range.start.getFullYear(), range.start.getMonth(), range.start.getDate()).getTime();
-    const previousClose = tutupBukuList
-      .map((book) => ({ book, tanggal: toDate(book.tanggal_tutup) }))
-      .filter(({ tanggal }) => {
-        if (!tanggal) return false;
-        const closeDay = new Date(tanggal.getFullYear(), tanggal.getMonth(), tanggal.getDate()).getTime();
-        return closeDay < startDay;
-      })
-      .sort((a, b) => (b.tanggal?.getTime() ?? 0) - (a.tanggal?.getTime() ?? 0))[0];
-
-    if (previousClose) {
-      return previousClose.book.saldo_awal_tahun_berikutnya?.saldo_kas ?? previousClose.book.saldo_kas_akhir ?? 0;
-    }
-
-    const cutover = saldoAwal?.tanggal ? toDate(saldoAwal.tanggal) : null;
-    const endDay = new Date(range.end.getFullYear(), range.end.getMonth(), range.end.getDate()).getTime();
-    if (saldoAwal && cutover) {
-      const cutoverDay = new Date(cutover.getFullYear(), cutover.getMonth(), cutover.getDate()).getTime();
-      if (cutoverDay <= endDay) return saldoAwal.saldo_kas;
-    }
-    return 0;
-  }
-
-  function isCashMovementAfterCutover(date: Date | null): boolean {
-    const cutover = saldoAwal?.tanggal ? toDate(saldoAwal.tanggal) : null;
-    if (!cutover || !date) return !cutover;
-    const cutoverDay = new Date(cutover.getFullYear(), cutover.getMonth(), cutover.getDate()).getTime();
-    const movementDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-    return movementDay >= cutoverDay;
-  }
-
   function formatDate(value: Date | null): string {
     if (!value) return "-";
     return value.toLocaleDateString("id-ID", {
@@ -1076,7 +834,8 @@
   }
 
   function rupiah(value: number): string {
-    return `Rp ${Math.round(value).toLocaleString("id-ID")}`;
+    const bulat = Math.round(value);
+    return `${bulat < 0 ? "-" : ""}Rp ${Math.abs(bulat).toLocaleString("id-ID")}`;
   }
 
   function showSuccess(message: string) {
@@ -1174,22 +933,24 @@
 
   let lastLoadKey = $state("");
 
-  async function load() {
+  async function load(force = false) {
     loading = true;
     errorMsg = null;
     try {
+      // Semua data lewat cache bersama (Dashboard & Keuangan): pindah halaman
+      // dan ganti periode tidak membaca Firestore lagi selama data masih segar.
       const [keluar, models, transaksi, gaji, aset, stokJadi, stokKain, stokHijab, karyawan, saldo, tutupBuku] = await Promise.all([
-        getRiwayatBarangKeluarByPeriod(null),
-        getModelBajuList(false),
-        getTransaksiKeuangan(null),
-        getPembayaranGajiPeriode(null),
-        getAsetPerusahaan(),
-        getStokBarangJadi(),
-        stokKainCache.get(),
-        getStokHijabList(),
-        getKaryawanList(),
-        getSaldoAwalKeuangan(),
-        getTutupBukuTahunanList(),
+        kasKeluarCache.get(force),
+        modelBajuCache.get(force),
+        kasTransaksiCache.get(force),
+        kasGajiCache.get(force),
+        asetCache.get(force),
+        barangJadiCache.get(force),
+        stokKainCache.get(force),
+        stokHijabCache.get(force),
+        karyawanCache.get(force),
+        saldoAwalCache.get(force),
+        tutupBukuCache.get(force),
       ]);
       barangKeluar = keluar;
       modelList = models;
@@ -1235,6 +996,7 @@
         showSuccess("Transaksi keuangan dicatat.");
       }
       openForm = false;
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal menyimpan transaksi.";
@@ -1249,6 +1011,7 @@
     try {
       await deleteTransaksiKeuangan(trx.id);
       showSuccess("Transaksi dihapus.");
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal menghapus transaksi.";
@@ -1289,6 +1052,7 @@
         showSuccess(aCatatPengeluaran ? "Aset dan pengeluaran pembelian dicatat." : "Aset perusahaan dicatat.");
       }
       openAsetForm = false;
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal menyimpan aset.";
@@ -1298,11 +1062,12 @@
   }
 
   async function hapusAset(aset: AsetPerusahaan) {
-    if (!confirm(`Hapus aset "${aset.nama_aset}"? Transaksi pembelian yang sudah dibuat tidak ikut dihapus.`)) return;
+    if (!confirm(`Hapus aset "${aset.nama_aset}"? Bila aset ini dibuat bersama pengeluaran pembeliannya, pengeluaran itu ikut dihapus dan kas kembali seperti semula. Untuk aset yang dijual atau rusak, ubah kondisinya saja.`)) return;
     saving = true;
     try {
       await deleteAsetPerusahaan(aset.id);
       showSuccess("Aset dihapus.");
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal menghapus aset.";
@@ -1328,6 +1093,7 @@
         saldoAwal?.id,
       );
       showSuccess("Saldo awal migrasi disimpan.");
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal menyimpan saldo awal.";
@@ -1371,6 +1137,7 @@
       showSuccess(`Tutup buku tahun ${closingYear} berhasil disimpan.`);
       cPembagianLaba = "0";
       cCatatan = "";
+      invalidateKeuanganCaches();
       await load();
     } catch (error) {
       closeError = error instanceof Error ? error.message : "Gagal menyimpan tutup buku.";
@@ -1401,12 +1168,18 @@
       const { jsPDF } = await import("jspdf");
       const autoTable = (await import("jspdf-autotable")).default;
       const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      doc.setFontSize(16);
-      doc.text("Laporan Keuangan", 14, 16);
-      doc.setFontSize(10);
-      doc.text(`Dicetak: ${new Date().toLocaleString("id-ID")}`, 14, 23);
+      const kopY = kopDokumen(doc, {
+        judul: "Laporan Keuangan",
+        keterangan: [`Periode ${labelPeriode(reportDateRange)}`],
+      });
+      const yRingkas = judulBagian(doc, "Ringkasan laba rugi dan kas", kopY);
       autoTable(doc, {
-        startY: 30,
+        ...temaTabel(),
+        startY: yRingkas + 1,
+        columnStyles: { 1: { halign: "right" } },
+        didParseCell: (d: any) => {
+          if (d.section === "head" && d.column.index === 1) d.cell.styles.halign = "right";
+        },
         head: [["Komponen", "Nominal"]],
         body: [
           ["Penjualan", rupiah(summary.penjualan)],
@@ -1428,8 +1201,10 @@
           ["Nilai stok gudang (harga produksi)", rupiah(summary.gudangProduksi)],
         ],
       });
+      const yRinci = judulBagian(doc, "Rincian transaksi", (doc as any).lastAutoTable.finalY + 10);
       autoTable(doc, {
-        startY: (doc as any).lastAutoTable.finalY + 8,
+        ...temaTabel(),
+        startY: yRinci + 1,
         head: [["Tanggal", "Tipe", "Kategori", "Deskripsi", "Bruto", "Admin", "Kas masuk bersih", "HPP", "Laba Kotor"]],
         body: filteredLines.map((line) => [
           formatDate(line.tanggal),
@@ -1442,9 +1217,9 @@
           line.hpp ? rupiah(line.hpp) : "-",
           line.labaKotor !== undefined ? rupiah(line.labaKotor) : "-",
         ]),
-        styles: { fontSize: 8, cellPadding: 2 },
-        headStyles: { fillColor: [17, 24, 39] },
+        styles: { ...temaTabel().styles, fontSize: 8, cellPadding: 2 },
       });
+      footerHalaman(doc);
       doc.save(`laporan-keuangan-${new Date().toISOString().slice(0, 10)}.pdf`);
     } finally {
       exporting = false;
@@ -1488,9 +1263,10 @@
     <p class="text-sm text-gray-400">Halaman keuangan hanya untuk Owner, Developer, atau Admin Keuangan.</p>
   </div>
 {:else}
+<div class="zq">
   <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
     <div>
-      <h1 class="text-xl font-semibold text-gray-900">
+      <h1 class="text-2xl font-bold tracking-tight">
         {#if pageMode === "pemasukan"}
           Pemasukan
         {:else if pageMode === "pengeluaran"}
@@ -1513,7 +1289,7 @@
       {#if pageMode === "ringkasan"}
         <PeriodSelector bind:dateRange={overviewDateRange} defaultPeriod="semua" />
       {/if}
-      <Button variant="outline" onclick={load} disabled={loading}>
+      <Button variant="outline" onclick={() => load(true)} disabled={loading}>
         <RefreshCwIcon class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
         Refresh
       </Button>
@@ -1529,97 +1305,88 @@
   </div>
 
   {#if pageMode === "ringkasan"}
-    <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <section class="rounded-xl border border-gray-900 bg-gray-950 p-5 text-white shadow-sm sm:col-span-2 xl:col-span-2">
+    {#if peringatanData.length > 0}
+      <div class="mb-4 space-y-2">
+        {#each peringatanData.filter((item) => item.level === "error") as peringatan}
+          <div class="zq-notice-bad px-4 py-3 text-sm">
+            <span class="font-semibold">{peringatan.judul}</span>
+            {peringatan.teks}
+          </div>
+        {/each}
+        {#if peringatanData.some((item) => item.level === "warn")}
+          <details class="zq-notice-warn px-4 py-3 text-sm">
+            <summary class="cursor-pointer font-semibold">{peringatanData.filter((item) => item.level === "warn").length} data perlu dicek</summary>
+            <ul class="mt-2 list-disc space-y-1 pl-5">
+              {#each peringatanData.filter((item) => item.level === "warn") as peringatan}
+                <li><span class="font-semibold">{peringatan.judul}</span> {peringatan.teks}</li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <section class="zq-card-indigo p-5" aria-label="Uang kas">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <p class="text-sm text-gray-300">Laba bersih estimasi</p>
-            <p class="mt-3 text-3xl font-bold {overviewSummary.labaBersih < 0 ? 'text-red-300' : 'text-white'}">
-              {rupiah(overviewSummary.labaBersih)}
-            </p>
-          </div>
-          <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10">
-            <WalletIcon class="h-5 w-5" />
+            <p class="text-sm font-medium text-white/80">Uang Kas</p>
+            <p class="text-xs text-white/70">Saldo uang perusahaan di akhir periode, {labelPeriode(overviewDateRange)}</p>
           </div>
         </div>
-        <div class="mt-5 grid grid-cols-3 gap-2 text-xs">
-          <div class="rounded-lg bg-white/10 px-3 py-2">
-            <p class="text-gray-400">Penjualan</p>
-            <p class="mt-1 font-semibold text-green-300">{rupiah(overviewSummary.penjualan)}</p>
-          </div>
-          <div class="rounded-lg bg-white/10 px-3 py-2">
-            <p class="text-gray-400">HPP</p>
-            <p class="mt-1 font-semibold text-orange-300">{rupiah(overviewSummary.hpp)}</p>
-          </div>
-          <div class="rounded-lg bg-white/10 px-3 py-2">
-            <p class="text-gray-400">Beban</p>
-            <p class="mt-1 font-semibold text-red-300">{rupiah(overviewSummary.pengeluaran)}</p>
-          </div>
-        </div>
+        <p class="mt-3 text-2xl font-bold whitespace-nowrap 2xl:text-3xl {overviewKas.saldoAkhir < 0 ? 'text-red-300' : 'text-white'}">
+          {loading ? "..." : rupiah(overviewKas.saldoAkhir)}
+        </p>
+        <dl class="mt-4 space-y-1.5 text-sm">
+          <div class="flex justify-between gap-3"><dt class="text-white/70">Saldo awal periode</dt><dd class="whitespace-nowrap font-medium text-white">{rupiah(overviewKas.saldoAwal)}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-emerald-300">+ Uang masuk</dt><dd class="whitespace-nowrap font-medium text-emerald-300">{rupiah(overviewKas.masuk)}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-red-300">− Uang keluar</dt><dd class="whitespace-nowrap font-medium text-red-300">{rupiah(overviewKas.keluar)}</dd></div>
+        </dl>
       </section>
 
-      <StatCard
-        title="Penjualan"
-        value={rupiah(overviewSummary.penjualan)}
-        icon={TrendingUpIcon}
-        {loading}
-        footerSubtext={`${overviewLines.filter((line) => line.source === "penjualan").length} transaksi penjualan`}
-        class="border-green-100 bg-green-50"
-        valueClass="text-green-700"
-      />
-      <StatCard
-        title="HPP"
-        value={rupiah(overviewSummary.hpp)}
-        icon={BoxesIcon}
-        {loading}
-        footerSubtext="biaya produksi barang terjual"
-        class="border-orange-100 bg-orange-50"
-        valueClass="text-orange-700"
-      />
-      <StatCard
-        title="Laba Kotor"
-        value={rupiah(overviewSummary.labaKotor)}
-        icon={TrendingUpIcon}
-        {loading}
-        footerSubtext="penjualan - HPP"
-        valueClass={overviewSummary.labaKotor < 0 ? "text-red-600" : "text-gray-900"}
-      />
-      <StatCard
-        title="Beban Operasional"
-        value={rupiah(overviewSummary.pengeluaran)}
-        icon={TrendingDownIcon}
-        {loading}
-        footerSubtext="beban yang mengurangi laba"
-        class="border-red-100 bg-red-50"
-        valueClass="text-red-700"
-      />
-      <StatCard
-        title="Gaji Reguler"
-        value={rupiah(overviewSummary.gajiReguler)}
-        icon={ReceiptIcon}
-        {loading}
-        footerSubtext="gaji terbayar pada periode"
-        class="border-blue-100 bg-blue-50"
-        valueClass="text-blue-700"
-      />
-      <StatCard
-        title="Saldo Kas Akhir"
-        value={rupiah(overviewSummary.kasTercatat)}
-        icon={BanknoteIcon}
-        {loading}
-        footerSubtext="saldo awal + arus kas periode"
-        class={overviewSummary.kasTercatat < 0 ? "border-red-100 bg-red-50" : "border-blue-100 bg-blue-50"}
-        valueClass={overviewSummary.kasTercatat < 0 ? "text-red-600" : "text-blue-700"}
-      />
-      <StatCard
-        title="Margin Kotor"
-        value={`${overviewSummary.marginKotor}%`}
-        icon={ReceiptIcon}
-        {loading}
-        footerSubtext={rupiah(overviewSummary.labaKotor)}
-        valueClass={overviewSummary.labaKotor < 0 ? "text-red-600" : "text-gray-900"}
-      />
+      <section class="zq-card p-5" aria-label="Laba bersih">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-sm font-medium text-gray-700">Laba Bersih</p>
+            <p class="text-xs text-gray-500">Untung / rugi usaha (estimasi), {labelPeriode(overviewDateRange)}</p>
+          </div>
+        </div>
+        <p class="mt-3"><span class="zq-est text-2xl font-bold whitespace-nowrap 2xl:text-3xl {overviewLaba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{loading ? "..." : rupiah(overviewLaba.labaBersih)}</span></p>
+        <dl class="mt-4 space-y-1.5 text-sm">
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">Penjualan bersih</dt><dd class="whitespace-nowrap font-medium text-gray-900">{rupiah(overviewLaba.penjualan)}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">− Biaya produksi (HPP)</dt><dd class="whitespace-nowrap font-medium text-[var(--zq-soga)]">{rupiah(overviewLaba.hpp)}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">− Beban lain</dt><dd class="whitespace-nowrap font-medium text-[var(--zq-bad)]">{rupiah(overviewLaba.bebanOperasional + overviewLaba.totalBebanGaji + overviewLaba.penyusutan - overviewLaba.pemasukanLain)}</dd></div>
+        </dl>
+      </section>
+
+      <section class="zq-card p-5">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-sm font-medium text-gray-700">Penjualan</p>
+            <p class="text-xs text-gray-500">Dari barang keluar yang sudah dikirim, {labelPeriode(overviewDateRange)}</p>
+          </div>
+        </div>
+        <p class="mt-3 text-2xl font-bold whitespace-nowrap 2xl:text-3xl text-gray-900">{loading ? "..." : rupiah(overviewLaba.penjualan)}</p>
+        <dl class="mt-4 space-y-1.5 text-sm">
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">Jumlah transaksi</dt><dd class="whitespace-nowrap font-medium text-gray-900">{overviewLaba.jumlahTransaksiPenjualan}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">Sebelum potongan admin</dt><dd class="whitespace-nowrap font-medium text-gray-900">{rupiah(overviewLaba.penjualanKotor)}</dd></div>
+          <div class="flex justify-between gap-3"><dt class="text-gray-600">Laba kotor (margin {overviewLaba.marginKotor}%)</dt><dd class="whitespace-nowrap font-medium {overviewLaba.labaKotor < 0 ? 'text-red-600' : 'text-gray-900'}">{rupiah(overviewLaba.labaKotor)}</dd></div>
+        </dl>
+      </section>
     </div>
+
+    <p class="zq-soft mb-3 text-sm">Uang kas dan laba memang bisa berbeda: bahan baku dan aset dibayar lebih dulu (mengurangi kas), baru menjadi biaya saat barang terjual (laba).</p>
+
+    <details class="zq-card mb-5 px-5 py-3 text-sm zq-soft">
+      <summary class="cursor-pointer font-medium text-gray-800">Cara membaca angka ini</summary>
+      <ul class="mt-3 list-disc space-y-1.5 pl-5 leading-relaxed">
+        <li><strong>Uang Kas</strong> = saldo awal + uang masuk − uang keluar. Penjualan dianggap sudah diterima pada tanggal barang keluar.</li>
+        <li><strong>Laba Bersih</strong> = penjualan bersih − HPP − beban operasional − gaji reguler − penyusutan aset. Ini angka untung/rugi usaha, bukan saldo uang.</li>
+        <li><strong>Mengapa kas dan laba bisa berbeda?</strong> Membeli kain atau aset mengurangi kas, tetapi baru menjadi biaya saat barang terjual (HPP) atau lewat penyusutan.</li>
+        <li><strong>Penjualan bersih</strong> sudah dipotong biaya admin marketplace. Barang berstatus pending belum dihitung.</li>
+        <li><strong>Gaji produksi</strong> (Cutting, Jahit, Steam) sudah termasuk dalam HPP, jadi tidak dikurangkan lagi sebagai beban.</li>
+      </ul>
+    </details>
   {:else if pageMode === "pengeluaran"}
     <div class="mb-5 grid grid-cols-1 gap-4 md:grid-cols-3">
       <StatCard
@@ -1632,11 +1399,11 @@
         valueClass="text-red-700"
       />
       <StatCard
-        title="Gaji"
-        value={rupiah(summary.totalBebanGaji)}
+        title="Gaji Dibayar"
+        value={rupiah(summary.gajiTerbayar)}
         icon={ReceiptIcon}
         {loading}
-        footerSubtext="produksi & reguler"
+        footerSubtext="produksi & reguler (sudah dibayar)"
         class="border-orange-100 bg-orange-50"
         valueClass="text-orange-700"
       />
@@ -1646,23 +1413,23 @@
         icon={LandmarkIcon}
         {loading}
         footerSubtext={`${asetList.length} aset tercatat`}
-        class="border-violet-100 bg-violet-50"
-        valueClass="text-violet-700"
+        class="border-amber-100 bg-amber-50"
+        valueClass="text-[var(--zq-soga)]"
       />
     </div>
   {/if}
 
   {#if pageMode === "ringkasan"}
     <div class="mb-5 grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-      <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm lg:col-span-2">
+      <section class="zq-card p-5 lg:col-span-2">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <h2 class="text-sm font-semibold text-gray-800">Arus Kas</h2>
-            <p class="mt-0.5 text-xs text-gray-400">Pemasukan dan pengeluaran per tanggal pada periode ini.</p>
+            <h2 class="text-base font-semibold">Arus Kas</h2>
+            <p class="mt-0.5 text-xs text-gray-400">Uang masuk dan keluar {overviewDateRange && (overviewDateRange.end.getTime() - overviewDateRange.start.getTime()) / 86400000 <= 45 ? "per hari" : "per bulan"} pada periode ini.</p>
           </div>
           <div class="flex items-center gap-3 text-xs">
-            <span class="inline-flex items-center gap-1 text-green-700"><span class="h-2 w-2 rounded-full bg-green-500"></span>Masuk</span>
-            <span class="inline-flex items-center gap-1 text-red-700"><span class="h-2 w-2 rounded-full bg-red-500"></span>Keluar</span>
+            <span class="inline-flex items-center gap-1 text-green-700"><span class="h-2 w-2 rounded-full bg-[var(--zq-good)]"></span>Uang masuk</span>
+            <span class="inline-flex items-center gap-1 text-[var(--zq-bad)]"><span class="h-2 w-2 rounded-full bg-[var(--zq-bad)]"></span>Uang keluar</span>
           </div>
         </div>
         {#if cashflowChartRows.length === 0}
@@ -1674,15 +1441,16 @@
         {/if}
       </section>
 
-      <section class="h-fit rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-        <h2 class="text-sm font-semibold text-gray-800">Komposisi Nilai</h2>
+      <section class="h-fit zq-card p-5">
+        <h2 class="text-base font-semibold">Kekayaan Perusahaan</h2>
+        <p class="mt-0.5 text-xs text-gray-400">Uang kas, aset, dan nilai stok saat ini (harga produksi).</p>
         <div class="mt-5 space-y-4">
-          {#each [["Kas", summary.kasTercatat, "bg-blue-500"], ["Aset", summary.totalAset, "bg-violet-500"], ["Barang jadi", summary.gudangProduksi, "bg-teal-500"], ["Kain", summary.gudangKain, "bg-cyan-500"]] as item}
-            {@const totalKomposisi = Math.max(1, Math.abs(summary.kasTercatat) + summary.totalAset + summary.gudangProduksi + summary.gudangKain)}
+          {#each [["Uang kas", overviewKas.saldoAkhir, overviewKas.saldoAkhir < 0 ? "bg-[var(--zq-bad)]" : "bg-[#2d4a9a]"], ["Aset", summary.totalAset, "bg-[#8a4b2a]"], ["Barang jadi", summary.gudangProduksi, "bg-[#2f7d4f]"], ["Kain", summary.gudangKain, "bg-[#9a6a0c]"]] as item}
+            {@const totalKomposisi = Math.max(1, Math.abs(overviewKas.saldoAkhir) + summary.totalAset + summary.gudangProduksi + summary.gudangKain)}
             <div>
               <div class="flex items-center justify-between gap-3 text-sm">
                 <span class="font-medium text-gray-700">{item[0]}</span>
-                <span class="text-gray-500">{rupiah(Number(item[1]))}</span>
+                <span class="whitespace-nowrap text-gray-500">{rupiah(Number(item[1]))}</span>
               </div>
               <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100">
                 <div class="h-2 rounded-full {item[2]}" style={`width: ${Math.round((Math.abs(Number(item[1])) / totalKomposisi) * 100)}%`}></div>
@@ -1696,54 +1464,63 @@
 
   {#if pageMode === "ringkasan"}
   <div class="mb-5 grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-    <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm lg:col-span-2">
+    <section class="zq-card p-5 lg:col-span-2">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-sm font-semibold text-gray-800">Laporan Laba Rugi</h2>
+          <h2 class="text-base font-semibold">Laporan Laba Rugi</h2>
           <p class="mt-0.5 text-xs text-gray-400">Format ringkas sesuai praktik dasar perusahaan.</p>
         </div>
         <PeriodSelector bind:dateRange={reportDateRange} defaultPeriod="semua" />
       </div>
       <div class="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-100">
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">Pendapatan penjualan</span>
-          <span class="font-semibold text-gray-900">{rupiah(summary.penjualan)}</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600">Penjualan kotor<span class="block text-xs text-gray-400">harga jual × jumlah pcs</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-gray-900">{rupiah(reportLaba.penjualanKotor)}</span>
         </div>
-        <div class="flex items-center justify-between bg-orange-50 px-4 py-3">
-          <span class="text-sm text-orange-800">Biaya admin marketplace <span class="text-xs text-orange-600">(sudah dipotong dari penjualan)</span></span>
-          <span class="font-semibold text-orange-700">{rupiah(summary.biayaAdmin)}</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 bg-orange-50/50">
+          <span class="text-sm text-gray-600">Biaya admin marketplace<span class="block text-xs text-gray-400">potongan kanal penjualan</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-orange-700">({rupiah(reportLaba.biayaAdmin)})</span>
         </div>
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">HPP / biaya produksi barang</span>
-          <span class="font-semibold text-orange-700">({rupiah(summary.hpp)})</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 bg-gray-50">
+          <span class="text-base font-semibold">Penjualan bersih<span class="block text-xs text-gray-400">yang benar-benar diterima</span></span>
+          <span class="shrink-0 whitespace-nowrap font-bold text-gray-900">{rupiah(reportLaba.penjualan)}</span>
         </div>
-        <div class="flex items-center justify-between bg-gray-50 px-4 py-3">
-          <span class="text-sm font-semibold text-gray-700">Laba kotor</span>
-          <span class="font-bold text-gray-900">{rupiah(summary.labaKotor)}</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600">HPP (biaya produksi barang terjual)<span class="block text-xs text-gray-400">kain + upah produksi</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-orange-700">({rupiah(reportLaba.hpp)})</span>
         </div>
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">Pemasukan lain</span>
-          <span class="font-semibold text-green-700">{rupiah(summary.pemasukanManual)}</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 bg-gray-50">
+          <span class="text-base font-semibold">Laba kotor<span class="block text-xs text-gray-400">penjualan bersih − HPP</span></span>
+          <span class="shrink-0 whitespace-nowrap font-bold text-gray-900">{rupiah(reportLaba.labaKotor)}</span>
         </div>
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">Pengeluaran operasional</span>
-          <span class="font-semibold text-red-700">({rupiah(summary.pengeluaranOperasional)})</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600">Pemasukan lain<span class="block text-xs text-gray-400">di luar penjualan, tidak termasuk modal/refund</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-green-700">{rupiah(reportLaba.pemasukanLain)}</span>
         </div>
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">Estimasi gaji reguler</span>
-          <span class="font-semibold text-red-700">({rupiah(summary.gajiRegulerEstimasi)})</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600">Pengeluaran operasional<span class="block text-xs text-gray-400">listrik, sewa, transport, dll.</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-red-700">({rupiah(reportLaba.bebanOperasional)})</span>
         </div>
-        <div class="flex items-center justify-between px-4 py-3">
-          <span class="text-sm text-gray-500">Penyusutan aset</span>
-          <span class="font-semibold text-violet-700">({rupiah(summary.penyusutanAset)})</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600">Gaji reguler sudah dibayar<span class="block text-xs text-gray-400">karyawan non-produksi</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-red-700">({rupiah(reportLaba.gajiRegulerTerbayar)})</span>
         </div>
-        <div class="flex items-center justify-between bg-gray-900 px-4 py-3 text-white">
-          <span class="text-sm font-semibold">Laba bersih estimasi</span>
-          <span class="font-bold">{rupiah(summary.labaBersih)}</span>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 text-[var(--zq-soga)] ">
+          <span class="text-sm text-gray-600"><span class="zq-hatch mr-2 inline-block h-2.5 w-6 rounded-sm align-middle text-[var(--zq-soga)]" aria-hidden="true"></span>Gaji reguler estimasi<span class="block text-xs text-gray-400">belum dibayar pada periode ini</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-red-700">({rupiah(reportLaba.gajiRegulerEstimasi)})</span>
+        </div>
+        <div class="flex items-center justify-between gap-3 px-4 py-3 ">
+          <span class="text-sm text-gray-600"><span class="zq-hatch mr-2 inline-block h-2.5 w-6 rounded-sm align-middle text-[var(--zq-soga)]" aria-hidden="true"></span>Penyusutan aset<span class="block text-xs text-gray-400">biaya aset dibagi masa manfaat</span></span>
+          <span class="shrink-0 whitespace-nowrap font-semibold text-[var(--zq-soga)]">({rupiah(reportLaba.penyusutan)})</span>
+        </div>
+        <div class="flex items-center justify-between gap-3 bg-[var(--zq-indigo)] px-4 py-3 text-white">
+          <span class="text-sm font-semibold">Laba bersih (estimasi)</span>
+          <span class="zq-est shrink-0 whitespace-nowrap font-bold" style="--zq-hatch-color:#fff">{rupiah(reportLaba.labaBersih)}</span>
         </div>
       </div>
+      <p class="zq-soft mt-2 text-xs"><span class="zq-hatch mr-2 inline-block h-2.5 w-6 rounded-sm align-middle text-[var(--zq-soga)]" aria-hidden="true"></span>Garis arsir = perkiraan, belum benar-benar dibayar atau dikeluarkan.</p>
       <div class="mt-5 border-t border-gray-100 pt-4">
-        <h3 class="text-sm font-semibold text-gray-800">Grafik Laba Rugi</h3>
+        <h3 class="text-base font-semibold">Grafik Laba Rugi</h3>
         <p class="mt-0.5 text-xs text-gray-400">Perbandingan pendapatan, HPP, beban, dan laba bersih pada periode terpilih.</p>
         <div class="mt-3 h-72 rounded-lg bg-gray-50 p-3">
           <canvas bind:this={profitLossCanvas} aria-label="Chart laporan laba rugi"></canvas>
@@ -1752,10 +1529,11 @@
       <p class="mt-3 text-xs text-gray-500">Pembelian bahan baku, pembayaran gaji produksi, dan pembelian aset hanya memengaruhi kas. Bahan baku serta gaji produksi masuk HPP saat produk terjual; aset masuk beban melalui penyusutan.</p>
     </section>
 
-    <section class="h-fit rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-      <h2 class="text-sm font-semibold text-gray-800">Pengeluaran Terbesar</h2>
+    <section class="h-fit zq-card p-5">
+      <h2 class="text-base font-semibold">Uang Keluar Terbesar</h2>
+      <p class="mt-0.5 text-xs text-gray-400">Termasuk bahan baku, gaji, dan aset.</p>
       {#if expenseBreakdown.length === 0}
-        <div class="py-10 text-center text-sm text-gray-400">Belum ada pengeluaran manual.</div>
+        <div class="py-10 text-center text-sm text-gray-400">Belum ada uang keluar pada periode ini.</div>
       {:else}
         <div class="mt-4 space-y-3">
           {#each expenseBreakdown.slice(0, 6) as [label, total]}
@@ -1763,10 +1541,10 @@
             <div>
               <div class="flex items-center justify-between gap-3 text-sm">
                 <span class="font-medium text-gray-700">{label}</span>
-                <span class="text-gray-500">{rupiah(total)}</span>
+                <span class="whitespace-nowrap text-gray-500">{rupiah(total)}</span>
               </div>
               <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100">
-                <div class="h-2 rounded-full bg-red-400" style={`width: ${pct}%`}></div>
+                <div class="h-2 rounded-full bg-[var(--zq-bad)]" style={`width: ${pct}%`}></div>
               </div>
             </div>
           {/each}
@@ -1775,17 +1553,17 @@
       <div class="mt-5 border-t border-gray-100 pt-4">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <p class="text-sm font-semibold text-gray-800">Gaji Reguler</p>
-            <p class="text-xs text-gray-400">{regularSalaryRows.length} karyawan aktif</p>
+            <p class="text-base font-semibold">Estimasi gaji reguler belum dibayar</p>
+            <p class="text-xs text-gray-400">{regularSalaryRows.length} karyawan aktif{reportDateRange ? "" : " — pilih periode untuk melihat estimasi"}</p>
           </div>
-          <p class="font-bold text-red-700">{rupiah(summary.gajiRegulerEstimasi)}</p>
+          <p class="whitespace-nowrap font-bold text-[var(--zq-soga)]">{rupiah(summary.gajiRegulerEstimasi)}</p>
         </div>
         {#if regularSalaryRows.length > 0}
           <div class="mt-3 space-y-2">
             {#each regularSalaryRows.slice(0, 4) as row}
               <div class="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2 text-sm">
                 <span class="min-w-0 truncate text-gray-700">{row.nama}</span>
-                <span class="shrink-0 font-semibold text-gray-900">{rupiah(row.nominal)}</span>
+                <span class="shrink-0 whitespace-nowrap font-semibold text-gray-900">{rupiah(row.nominal)}</span>
               </div>
             {/each}
           </div>
@@ -1795,10 +1573,10 @@
   </div>
   {:else if pageMode === "pemasukan"}
     <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm lg:col-span-2">
+      <section class="zq-card p-5 lg:col-span-2">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <h2 class="text-sm font-semibold text-gray-800">Sumber Pemasukan</h2>
+            <h2 class="text-base font-semibold">Sumber Pemasukan</h2>
             <p class="mt-0.5 text-xs text-gray-400">Penjualan otomatis dan pemasukan manual pada periode ini.</p>
           </div>
           <PeriodSelector bind:dateRange={reportDateRange} defaultPeriod="semua" />
@@ -1824,7 +1602,7 @@
             <div>
               <div class="flex items-center justify-between gap-3 text-sm">
                 <span class="font-medium text-gray-700">{label}</span>
-                <span class="text-gray-500">{rupiah(total)}</span>
+                <span class="whitespace-nowrap text-gray-500">{rupiah(total)}</span>
               </div>
               <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100">
                 <div class="h-2 rounded-full bg-green-500" style={`width: ${pct}%`}></div>
@@ -1833,8 +1611,8 @@
           {/each}
         </div>
       </section>
-      <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-        <h2 class="text-sm font-semibold text-gray-800">Aksi Pemasukan</h2>
+      <section class="zq-card p-5">
+        <h2 class="text-base font-semibold">Aksi Pemasukan</h2>
         <div class="mt-4 space-y-3">
           <Button class="w-full justify-start" onclick={() => openTambah("pemasukan")}>
             <PlusIcon class="h-4 w-4" />
@@ -1852,10 +1630,10 @@
     </div>
   {:else}
     <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm lg:col-span-2">
+      <section class="zq-card p-5 lg:col-span-2">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <h2 class="text-sm font-semibold text-gray-800">Kontrol Pengeluaran</h2>
+            <h2 class="text-base font-semibold">Kontrol Pengeluaran</h2>
             <p class="mt-0.5 text-xs text-gray-400">Beban operasional, gaji reguler, dan pembelian aset perusahaan.</p>
           </div>
           <PeriodSelector bind:dateRange={reportDateRange} defaultPeriod="semua" />
@@ -1866,16 +1644,17 @@
             <p class="mt-2 text-lg font-bold text-red-800">{rupiah(summary.pengeluaranOperasional)}</p>
           </div>
           <div class="rounded-xl bg-orange-50 p-4">
-            <p class="text-xs text-orange-700">Gaji</p>
-            <p class="mt-2 text-lg font-bold text-orange-800">{rupiah(summary.totalBebanGaji)}</p>
+            <p class="text-xs text-orange-700">Gaji dibayar</p>
+            <p class="mt-2 text-lg font-bold text-orange-800">{rupiah(summary.gajiTerbayar)}</p>
           </div>
-          <div class="rounded-xl bg-violet-50 p-4">
-            <p class="text-xs text-violet-700">Aset</p>
-            <p class="mt-2 text-lg font-bold text-violet-800">{rupiah(summary.pembelianAsetKas)}</p>
+          <div class="rounded-xl bg-amber-50 p-4">
+            <p class="text-xs text-[var(--zq-soga)]">Pembelian aset</p>
+            <p class="mt-2 text-lg font-bold text-[var(--zq-soga)]">{rupiah(summary.pembelianAsetKas)}</p>
           </div>
           <div class="rounded-xl bg-gray-50 p-4">
-            <p class="text-xs text-gray-500">Kas Keluar</p>
+            <p class="text-xs text-gray-500">Total uang keluar</p>
             <p class="mt-2 text-lg font-bold text-gray-900">{rupiah(summary.totalPengeluaranKas)}</p>
+            <p class="mt-1 text-[11px] text-gray-400">termasuk bahan baku {rupiah(summary.pembelianPersediaan)}</p>
           </div>
         </div>
         <div class="mt-5 space-y-3">
@@ -1884,17 +1663,17 @@
             <div>
               <div class="flex items-center justify-between gap-3 text-sm">
                 <span class="font-medium text-gray-700">{label}</span>
-                <span class="text-gray-500">{rupiah(total)}</span>
+                <span class="whitespace-nowrap text-gray-500">{rupiah(total)}</span>
               </div>
               <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100">
-                <div class="h-2 rounded-full bg-red-500" style={`width: ${pct}%`}></div>
+                <div class="h-2 rounded-full bg-[var(--zq-bad)]" style={`width: ${pct}%`}></div>
               </div>
             </div>
           {/each}
         </div>
       </section>
-      <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-        <h2 class="text-sm font-semibold text-gray-800">Aksi Pengeluaran</h2>
+      <section class="zq-card p-5">
+        <h2 class="text-base font-semibold">Aksi Pengeluaran</h2>
         <div class="mt-4 space-y-3">
           <Button class="w-full justify-start" onclick={() => openTambah("pengeluaran")}>
             <PlusIcon class="h-4 w-4" />
@@ -1918,7 +1697,7 @@
   {/if}
 
   {#if pageMode === "ringkasan"}
-    <section class="mb-4 rounded-xl border border-gray-100 bg-white p-3 shadow-sm">
+    <section class="mb-4 zq-card p-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
           {#each [["transaksi", "Transaksi"], ["saldo_awal", "Saldo Awal"], ["aset", "Aset"], ["gudang", "Tabungan Gudang"], ["tutup_buku", "Tutup Buku"]] as panel}
@@ -1952,10 +1731,10 @@
   {/if}
 
   {#if pageMode !== "ringkasan" || activePanel === "transaksi"}
-  <section class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+  <section class="zq-card overflow-hidden">
     {#if pageMode === "ringkasan"}
       <div class="border-b border-gray-100 px-4 pt-4">
-        <h2 class="text-sm font-semibold text-gray-800">Transaksi Terbaru</h2>
+        <h2 class="text-base font-semibold">Transaksi Terbaru</h2>
         <p class="mt-0.5 text-xs text-gray-400">Pendapatan dan pengeluaran terbaru dengan pagination.</p>
       </div>
     {/if}
@@ -1963,7 +1742,7 @@
       <div class="min-w-[220px] flex-1">
         <Input placeholder="Cari transaksi, kategori, referensi..." bind:value={searchQuery} />
       </div>
-      <PeriodSelector bind:dateRange={transactionDateRange} defaultPeriod="hari_ini" />
+      <PeriodSelector bind:dateRange={transactionDateRange} defaultPeriod="semua" />
       {#if pageMode === "ringkasan"}
         <div class="flex items-center gap-2">
           {#each [["semua", "Semua"], ["pemasukan", "Pemasukan"], ["pengeluaran", "Pengeluaran"]] as tab}
@@ -2083,9 +1862,9 @@
     {/if}
   </section>
   {:else if activePanel === "saldo_awal"}
-    <section class="rounded-xl border border-gray-100 bg-white shadow-sm">
+    <section class="zq-card">
       <div class="border-b border-gray-100 p-4">
-        <h2 class="text-sm font-semibold text-gray-800">Saldo Awal Migrasi</h2>
+        <h2 class="text-base font-semibold">Saldo Awal Migrasi</h2>
         <p class="mt-0.5 text-xs text-gray-400">Masukkan posisi kas pada tanggal mulai memakai sistem. Simpan sekali untuk cut-over pertama.</p>
       </div>
       <div class="p-5">
@@ -2126,15 +1905,15 @@
       </div>
     </section>
   {:else if activePanel === "aset"}
-    <section class="rounded-xl border border-gray-100 bg-white shadow-sm">
+    <section class="zq-card">
       <div class="flex items-center justify-between border-b border-gray-100 p-4">
         <div>
-          <h2 class="text-sm font-semibold text-gray-800">Aset Perusahaan</h2>
+          <h2 class="text-base font-semibold">Aset Perusahaan</h2>
           <p class="mt-0.5 text-xs text-gray-400">Pembelian aset tercatat sebagai pengeluaran kas dan daftar aset.</p>
         </div>
         <div class="text-right">
           <p class="text-xs text-gray-400">Total aset</p>
-          <p class="font-bold text-violet-700">{rupiah(summary.totalAset)}</p>
+          <p class="font-bold text-[var(--zq-soga)]">{rupiah(summary.totalAset)}</p>
         </div>
       </div>
       {#if asetList.length === 0}
@@ -2188,11 +1967,11 @@
       {/if}
     </section>
   {:else if activePanel === "tutup_buku"}
-    <section class="rounded-xl border border-gray-100 bg-white shadow-sm">
+    <section class="zq-card">
       <div class="border-b border-gray-100 p-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 class="text-sm font-semibold text-gray-800">Tutup Buku Tahunan</h2>
+            <h2 class="text-base font-semibold">Tutup Buku Tahunan</h2>
             <p class="mt-0.5 text-xs text-gray-400">Kunci hasil satu tahun dan siapkan saldo pembuka tahun berikutnya.</p>
           </div>
           <span class="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">Owner / Developer</span>
@@ -2262,7 +2041,7 @@
                 {#each pembagianKaryawan as bagian}
                   <div class="flex items-center justify-between gap-3 text-xs">
                     <span class="truncate text-gray-600">{bagian.nama}</span>
-                    <span class="shrink-0 font-semibold text-gray-900">{rupiah(bagian.nominal)}</span>
+                    <span class="shrink-0 whitespace-nowrap font-semibold text-gray-900">{rupiah(bagian.nominal)}</span>
                   </div>
                 {/each}
               </div>
@@ -2309,7 +2088,7 @@
         <div class="border-t border-gray-100 pt-5">
           <div class="mb-3 flex items-center justify-between gap-3">
             <div>
-              <h3 class="text-sm font-semibold text-gray-800">Riwayat tutup buku</h3>
+              <h3 class="text-base font-semibold">Riwayat tutup buku</h3>
               <p class="mt-0.5 text-xs text-gray-400">Setiap tahun disimpan sebagai snapshot terpisah.</p>
             </div>
             <span class="text-xs text-gray-400">{tutupBukuList.length} tahun</span>
@@ -2351,10 +2130,10 @@
       </div>
     </section>
   {:else}
-    <section class="rounded-xl border border-gray-100 bg-white shadow-sm">
+    <section class="zq-card">
       <div class="flex items-center justify-between border-b border-gray-100 p-4">
         <div>
-          <h2 class="text-sm font-semibold text-gray-800">Tabungan Gudang</h2>
+          <h2 class="text-base font-semibold">Tabungan Gudang</h2>
           <p class="mt-0.5 text-xs text-gray-400">Nilai utama memakai harga produksi. Nilai jual hanya estimasi potensi omzet.</p>
         </div>
         <div class="flex flex-wrap justify-end gap-5 text-right">
@@ -2372,7 +2151,7 @@
           </div>
           <div>
             <p class="text-xs text-gray-400">Nilai stok hijab</p>
-            <p class="font-bold text-violet-700">{rupiah(summary.gudangHijab)}</p>
+            <p class="font-bold text-[var(--zq-soga)]">{rupiah(summary.gudangHijab)}</p>
           </div>
         </div>
       </div>
@@ -2498,12 +2277,12 @@
           <div class="border-t border-gray-100">
             <div class="flex items-center justify-between px-4 py-4">
               <div>
-                <h3 class="text-sm font-semibold text-gray-800">Stok Hijab</h3>
+                <h3 class="text-base font-semibold">Stok Hijab</h3>
                 <p class="mt-0.5 text-xs text-gray-400">Persediaan hijab yang tersedia, terpisah dari stok barang jadi baju.</p>
               </div>
               <div class="text-right">
                 <p class="text-xs text-gray-400">Total stok hijab</p>
-                <p class="font-semibold text-violet-700">{hijabInventoryRows.reduce((sum, row) => sum + row.pcs, 0).toLocaleString("id-ID")} pcs</p>
+                <p class="font-semibold text-[var(--zq-soga)]">{hijabInventoryRows.reduce((sum, row) => sum + row.pcs, 0).toLocaleString("id-ID")} pcs</p>
               </div>
             </div>
             <Table.Root class="table-fixed">
@@ -2527,7 +2306,7 @@
                       </span>
                     </Table.Cell>
                     <Table.Cell class="text-right">{row.pcs.toLocaleString("id-ID")} pcs</Table.Cell>
-                    <Table.Cell class="text-right font-semibold text-violet-700">{rupiah(row.nilai)}</Table.Cell>
+                    <Table.Cell class="text-right font-semibold text-[var(--zq-soga)]">{rupiah(row.nilai)}</Table.Cell>
                     <Table.Cell class="text-center">
                       <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold {row.harga > 0 ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}">
                         {row.harga > 0 ? rupiah(row.harga) : "Belum diisi"}
@@ -2542,6 +2321,7 @@
       {/if}
     </section>
   {/if}
+</div>
 {/if}
 
 <Dialog.Root bind:open={openForm}>
@@ -2668,7 +2448,7 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    <div class="max-h-[70vh] space-y-4 overflow-y-auto pr-2">
+    <div class="space-y-4">
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="space-y-1.5">
           <label for="nama-aset" class="block text-sm font-medium text-gray-700">Nama aset <span class="text-red-500">*</span></label>
