@@ -525,7 +525,7 @@
 
 <svelte:head><title>Aktivitas Akun - Zarqa ERP</title></svelte:head>
 
-<div class="min-w-0 max-w-full space-y-5 overflow-x-hidden p-6">
+<div class="min-w-0 max-w-full space-y-5 overflow-x-hidden">
   <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
     <div>
       <p class="text-sm text-gray-400">Laporan</p>

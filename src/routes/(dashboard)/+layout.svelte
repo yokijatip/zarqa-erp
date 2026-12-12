@@ -12,7 +12,6 @@
   let { children } = $props();
 
   // Halaman Gudang memakai dunia visual Batik Indigo (lihat .zq di layout.css).
-  const GUDANG_ROUTES = ['/gudang', '/stok-kain', '/model-hijab', '/stok-hijab', '/model-baju', '/stok-potongan', '/barang-jadi', '/barang-keluar', '/warna', '/karyawan', '/laporan', '/produksi', '/monitor-produksi', '/penjualan'];
 
   type Crumb = { label: string; href?: string };
 
@@ -157,11 +156,8 @@
 
     <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-x-hidden p-6">
       {#if accessAllowed}
-        {#if GUDANG_ROUTES.some((prefix) => $page.url.pathname.startsWith(prefix))}
-          <div class="zq zq-remap min-w-0">{@render children()}</div>
-        {:else}
-          {@render children()}
-        {/if}
+        <!-- Satu tampilan untuk semua modul: palet, kartu, dan tipografi Batik Indigo. -->
+        <div class="zq zq-remap min-w-0">{@render children()}</div>
       {:else}
         <div class="flex min-h-[60vh] items-center justify-center">
           <div class="max-w-md rounded-xl border bg-white p-8 text-center shadow-sm">

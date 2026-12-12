@@ -782,3 +782,32 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 [data-density="compact"] table td {
   padding-block: 0.625rem !important;
 }
+
+/* Kartu seragam di semua modul: kertas krem, garis tipis, tanpa bayangan. */
+.zq-remap .shadow-sm:not(button):not(a) { box-shadow: none; }
+.zq-remap .bg-gray-50 { background-color: var(--zq-ground); }
+.zq-remap .text-gray-300 { color: #9aa0b2; }
+.zq-remap .bg-gray-800, .zq-remap .bg-gray-900 { background-color: var(--zq-indigo); }
+.zq-remap .border-gray-300 { border-color: var(--zq-line); }
+.zq-remap .border-amber-200 { border-color: #e3cf9c; }
+.zq-remap .bg-amber-50 { background-color: #f7edd0; }
+.zq-remap .text-amber-800, .zq-remap .text-amber-900, .zq-remap .text-amber-700 { color: var(--zq-warn); }
+.zq-remap .text-red-700, .zq-remap .text-red-600 { color: var(--zq-bad); }
+.zq-remap .bg-red-50 { background-color: #f6e1dd; }
+.zq-remap .border-red-100, .zq-remap .border-red-200 { border-color: #e6bcb5; }
+
+/* Aksen lain diselaraskan ke palet Batik Indigo agar semua modul terlihat satu keluarga. */
+.zq-remap :is(.bg-orange-50, .bg-yellow-50, .bg-pink-50, .bg-rose-50) { background-color: #f7edd0; }
+.zq-remap :is(.bg-orange-100, .bg-yellow-100) { background-color: #f1e2b6; }
+.zq-remap :is(.bg-pink-100, .bg-rose-100, .bg-red-100) { background-color: #f0cfc9; }
+.zq-remap :is(.bg-purple-100, .bg-violet-100, .bg-indigo-100, .bg-blue-100, .bg-cyan-100) { background-color: #d9def0; }
+.zq-remap :is(.bg-green-100, .bg-emerald-100, .bg-teal-100) { background-color: #d3e6d9; }
+.zq-remap :is(.border-orange-100, .border-orange-200, .border-yellow-100, .border-yellow-200, .border-pink-100) { border-color: #e3cf9c; }
+.zq-remap :is(.text-orange-500, .text-orange-600, .text-orange-700, .text-orange-800, .text-yellow-600, .text-yellow-700, .text-yellow-800) { color: var(--zq-warn); }
+.zq-remap :is(.text-pink-600, .text-pink-700, .text-rose-600, .text-rose-700, .text-red-800) { color: var(--zq-bad); }
+.zq-remap :is(.text-purple-500, .text-violet-600, .text-indigo-600, .text-indigo-700, .text-blue-800, .text-cyan-600) { color: var(--zq-indigo-mid); }
+.zq-remap :is(.bg-orange-500, .bg-yellow-500, .bg-amber-500) { background-color: var(--zq-soga); }
+.zq-remap :is(.bg-purple-500, .bg-violet-500, .bg-indigo-500, .bg-cyan-500) { background-color: var(--zq-indigo-mid); }
+.zq-remap :is(.bg-red-500, .bg-red-600) { background-color: var(--zq-bad); }
+.zq-remap table thead tr, .zq-remap [data-slot="table-header"] { background-color: transparent; }
+.zq-remap th, .zq-remap [data-slot="table-head"] { color: var(--zq-ink-soft); font-size: 0.75rem; letter-spacing: 0.02em; }

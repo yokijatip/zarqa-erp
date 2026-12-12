@@ -101,7 +101,7 @@
 
 <svelte:head><title>Pekerjaan Steam | Zarqa ERP</title></svelte:head>
 
-<div class="space-y-6 p-4 md:p-6">
+<div class="space-y-6">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <p class="text-sm font-medium text-blue-600">Produksi</p>

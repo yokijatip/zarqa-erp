@@ -62,7 +62,7 @@
 
 <svelte:head><title>Edit Model Baju - Zarqa ERP</title></svelte:head>
 
-<div class="space-y-6 p-6">
+<div class="space-y-6">
   <div class="flex flex-col gap-4 border-b border-gray-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
     <div class="flex items-start gap-3">
       <Button variant="outline" size="icon" aria-label="Kembali ke Model Baju" title="Kembali ke Model Baju" onclick={() => goto("/model-baju")}>

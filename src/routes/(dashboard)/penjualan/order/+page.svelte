@@ -219,12 +219,11 @@
 
 <svelte:head><title>Order Penjualan - Zarqa ERP</title></svelte:head>
 
-<div class="space-y-5 p-6">
+<div class="space-y-5">
   <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
     <div>
-      <p class="text-sm text-gray-400">Penjualan</p>
       <h1 class="text-2xl font-semibold text-gray-900">Order Penjualan</h1>
-      <p class="text-gray-500">List barang keluar sebagai order sales.</p>
+      <p class="text-sm text-gray-500">Daftar barang keluar. Klik Detail untuk melihat isi, harga, dan laba tiap order.</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <PeriodSelector bind:dateRange defaultPeriod="hari_ini" />
@@ -238,50 +237,46 @@
     <div class="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMsg}</div>
   {/if}
 
-  <div class="grid gap-3 md:grid-cols-4">
-    <div class="rounded-lg border bg-white p-4 shadow-sm"><p class="text-sm text-gray-400">Penjualan Bersih</p><p class="mt-1 text-2xl font-semibold text-green-700">{rupiah(totalNilai)}</p></div>
-    <div class="rounded-lg border bg-white p-4 shadow-sm"><p class="text-sm text-gray-400">Biaya Admin</p><p class="mt-1 text-2xl font-semibold text-orange-700">{rupiah(totalAdmin)}</p></div>
-    <div class="rounded-lg border bg-white p-4 shadow-sm"><p class="text-sm text-gray-400">Pcs Keluar</p><p class="mt-1 text-2xl font-semibold">{totalPcs}</p></div>
-    <div class="rounded-lg border bg-white p-4 shadow-sm"><p class="text-sm text-gray-400">Pending</p><p class="mt-1 text-2xl font-semibold text-amber-700">{totalPending}</p></div>
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Penjualan bersih</p><p class="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{rupiah(totalNilai)}</p></div>
+    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Biaya admin</p><p class="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{rupiah(totalAdmin)}</p></div>
+    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Pcs keluar</p><p class="mt-2 text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{totalPcs.toLocaleString("id-ID")}</p></div>
+    <div class="rounded-xl border p-4 shadow-sm {totalPending > 0 ? 'border-amber-200 bg-amber-50' : 'border-gray-100 bg-white'}"><p class="text-xs font-medium {totalPending > 0 ? 'text-amber-800' : 'text-gray-500'}">Pending</p><p class="mt-2 text-xl font-bold tabular-nums sm:text-2xl {totalPending > 0 ? 'text-amber-900' : 'text-gray-900'}">{totalPending.toLocaleString("id-ID")} pcs</p></div>
   </div>
 
-  <section class="rounded-lg border bg-white shadow-sm">
+  <section class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
     <div class="flex flex-col gap-3 border-b p-4 md:flex-row md:items-center md:justify-between">
       <Input value={search} oninput={(event) => setSearch((event.currentTarget as HTMLInputElement).value)} placeholder="Cari order, buyer, tujuan..." class="md:max-w-md" />
-      <Badge variant="secondary">{filtered.length} list</Badge>
+      <span class="text-sm text-gray-500">{filtered.length} order</span>
     </div>
     <div class="overflow-x-auto">
       <Table.Root>
         <Table.Header>
           <Table.Row>
             <Table.Head>Tanggal</Table.Head>
-            <Table.Head>List</Table.Head>
-            <Table.Head>Buyer</Table.Head>
+            <Table.Head>Order</Table.Head>
+            <Table.Head>Pembeli</Table.Head>
             <Table.Head>Status</Table.Head>
             <Table.Head class="text-right">Pcs</Table.Head>
-            <Table.Head class="text-right">Admin</Table.Head>
-            <Table.Head class="text-right">Penjualan Bersih</Table.Head>
-            <Table.Head class="text-right">Laba</Table.Head>
-            <Table.Head class="text-right">Aksi</Table.Head>
+            <Table.Head class="text-right">Penjualan bersih</Table.Head>
+            <Table.Head class="text-right"><span class="sr-only">Aksi</span></Table.Head>
           </Table.Row>
         </Table.Header>
         <Table.Body>
           {#each pageRows as row}
             <Table.Row>
               <Table.Cell>{formatDate(row.tanggal)}</Table.Cell>
-              <Table.Cell><div class="font-medium">{row.label}</div><div class="text-xs text-gray-400">{row.tujuan} - {row.itemCount} item</div></Table.Cell>
-              <Table.Cell>{row.buyer}</Table.Cell>
+              <Table.Cell><div class="font-medium">{row.label}</div><div class="text-xs text-gray-400">{row.tujuan} · {row.itemCount} item</div></Table.Cell>
+              <Table.Cell class="text-gray-700">{row.buyer || "-"}</Table.Cell>
               <Table.Cell>
                 <Badge variant={row.pcsPending > 0 ? "secondary" : "outline"}>{row.pcsPending > 0 ? `Pending ${row.pcsPending}` : "Selesai"}</Badge>
               </Table.Cell>
               <Table.Cell class="text-right">{row.pcsKeluar}</Table.Cell>
-              <Table.Cell class="text-right text-orange-700">{rupiah(row.biayaAdmin)}</Table.Cell>
-              <Table.Cell class="text-right font-medium text-green-700">{rupiah(row.nilaiBersih)}</Table.Cell>
-              <Table.Cell class="text-right">{rupiah(row.laba)}</Table.Cell>
+              <Table.Cell class="text-right font-semibold tabular-nums">{rupiah(row.nilaiBersih)}</Table.Cell>
               <Table.Cell class="text-right"><Button variant="outline" size="sm" onclick={() => openDetail(row)}>Detail</Button></Table.Cell>
             </Table.Row>
           {:else}
-            <Table.Row><Table.Cell colspan={9} class="h-28 text-center text-gray-400">{loading ? "Memuat..." : "Belum ada order."}</Table.Cell></Table.Row>
+            <Table.Row><Table.Cell colspan={6} class="h-28 text-center text-gray-400">{loading ? "Memuat..." : "Belum ada order."}</Table.Cell></Table.Row>
           {/each}
         </Table.Body>
       </Table.Root>
