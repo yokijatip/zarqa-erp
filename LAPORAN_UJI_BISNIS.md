@@ -69,16 +69,30 @@ Aturan yang terbukti berlaku:
 
 Perbaikan sebelumnya pada sesi yang sama (juga sudah di production): riwayat stok kain saat batch dihapus atau jumlah diubah, stok awal kain punya riwayat, dashboard tidak lagi menghitung cutting selesai sebagai antrean jahit, asal potongan tidak lagi dobel, developer bisa melihat dan mengubah harga/tarif.
 
-## Belum diuji pada putaran ini
+## Uji lanjutan (12 Des 2026, data uji DEV)
 
-- Barang keluar: pending, batal, retur, dan Import List lewat tampilan (alur ini lolos uji tingkat fungsi pada putaran sebelumnya).
-- Aset perusahaan dan penyusutan, budget, tutup buku, export PDF lewat tampilan.
-- Halaman Laporan dan Laporan Aktivitas.
-- Penggajian steam (belum ada karyawan steam yang mengerjakan pekerjaan pada data uji).
+Hasil:
+- Aset dan penyusutan lolos. Mesin Jahit 2 x Rp6.000.000, masa manfaat 48 bulan: pratinjau Rp250.000 per bulan, penyusutan Nov-Des Rp500.000. Kipas Rp1.200.000, 12 bulan: tambahan Rp100.000. Kas akhir Rp2.032.000, nilai aset Rp12.600.000, laba bersih -Rp4.830.000. Semua sama dengan hitungan manual.
+- Pembelian aset yang tanggalnya sebelum tanggal saldo awal tidak mengurangi kas. Ini disengaja: saldo awal dianggap sudah memuat transaksi sebelumnya.
+- Barang keluar pending lolos. Pesan 45 XS dan 2 S/M saat stok XS 40: keluar 42 pcs, pending 5 pcs. Total penjualan Rp8.860.000 (40 x 210.000 + 2 x 230.000). Memproses pending tanpa stok ditolak dengan pesan jelas.
+- Batal item pending dan batal pengiriman lolos. Stok kembali 108 pcs dan riwayat tercatat sebagai batal_keluar dengan stok sebelum dan sesudah.
+- Tutup buku 2026 lolos setelah perbaikan bug di bawah. Snapshot: laba -Rp4.830.000, persediaan Rp11.805.000, kas tahun berikutnya Rp2.032.000. Transaksi baru bertanggal 2026 ditolak ("Pembukuan tahun 2026 sudah ditutup").
+- Export PDF Keuangan dijalankan tanpa error di konsol. Isi file PDF belum dibuka dan dicek.
+- Penggajian: Cutting Rp128.000 dan Jahit Rp620.000 tampil benar. Steam belum ada karena pekerjaan steam mandiri tercatat atas akun admin.
+
+Bug yang ditemukan dan diperbaiki di kode (belum di production sampai di-deploy):
+1. Tombol "Tutup Buku" tidak pernah aktif bila tanggal tutup diisi hari ini, padahal itulah nilai awalnya. Tanggal dibaca sebagai pukul 23.59 sehingga dianggap melewati hari ini.
+
+Temuan yang belum diubah:
+1. Membatalkan item barang keluar tidak meminta konfirmasi. Aturan proyek mewajibkan dialog konfirmasi untuk aksi yang merusak.
+2. Pesan error di dialog Catat Transaksi muncul di halaman di belakang dialog, jadi tidak terlihat oleh pengguna.
+3. Fungsi retur sebagian (`returBarangKeluarItem`) ada di kode tetapi tidak dipakai oleh halaman mana pun, sehingga retur tidak bisa diuji lewat tampilan.
+
+Belum diuji: Import List dari file, Budget Bulanan (menu masih bertanda "Soon"), Laporan dan Laporan Aktivitas.
 
 ## Catatan perhatian
 
 - Estimasi gaji reguler bernilai Rp0 saat periode "Semua waktu". Estimasi hanya muncul bila periode dipilih. Ini disengaja.
 - Catatan pekerjaan steam mandiri tercatat atas nama akun yang login (admin), bukan karyawan steam. Bila gaji steam harus ke karyawan steam, pencatatan harus dilakukan dari akun/aplikasi karyawan steam.
 - Data barang keluar menyimpan dua versi harga: tingkat atas memakai harga dasar, sedangkan rincian per barang memakai harga kanal. Laporan keuangan memakai harga kanal sehingga angkanya benar, tetapi tampilan lain yang membaca harga tingkat atas bisa menampilkan harga dasar.
-- Production masih punya 2.048 batch lama dengan asal potongan (`sumber_cutting`) terduplikasi. Batch baru sudah benar. Perbaikan data lama belum dilakukan dan memerlukan persetujuan Anda.
+- Production punya 2.048 batch lama dengan asal potongan (`sumber_cutting`) terduplikasi. 1.838 batch sudah diperbaiki (cadangan data lama: `backup-sumber-cutting-prod-2026-12-12.json`). 209 batch tidak diubah karena urutan asal potongan aslinya tidak bisa dipulihkan dengan pasti.

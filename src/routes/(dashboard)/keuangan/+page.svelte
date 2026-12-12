@@ -658,9 +658,15 @@
     }));
   });
 
+  // Tanggal tutup dibaca 23:59:59, jadi hari ini harus tetap boleh dipilih.
+  function akhirHariIni(): Date {
+    const d = new Date();
+    d.setHours(23, 59, 59, 999);
+    return d;
+  }
   const canSubmitTutupBuku = $derived(
     canCloseBooks &&
-      Boolean(closingDate && closingDate <= new Date()) &&
+      Boolean(closingDate && closingDate <= akhirHariIni()) &&
       !closingAlreadySaved &&
       closingYear >= 2000 &&
       closingSummary.saldoKasSebelumPembagian >= 0 &&
