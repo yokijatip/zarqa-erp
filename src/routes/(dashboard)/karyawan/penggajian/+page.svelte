@@ -8,9 +8,10 @@
   } from "$lib/firebase/penggajian";
   import { getKaryawanList, ROLE_LABEL } from "$lib/firebase/karyawan";
   import { getModelBajuList } from "$lib/firebase/model-baju";
+  import { getModelHijabList } from "$lib/firebase/model-hijab";
   import { isKaryawanManager, currentUser } from "$lib/stores/auth.store";
   import { type DateRange, getPeriodRange } from "$lib/period";
-  import type { UserProfile, DivisiProduksi, TipePenggajian, ModelBaju } from "$lib/types";
+  import type { UserProfile, DivisiProduksi, TipePenggajian, ModelBaju, ModelHijab } from "$lib/types";
   import PeriodSelector from "$lib/components/period-selector.svelte";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -80,7 +81,15 @@
 
   // ── Derived ────────────────────────────────────────────────────────
   let karyawanMap = $derived(new Map(karyawanList.map(k => [k.uid, k])));
-  let modelBajuMap = $derived(new Map(modelBajuList.map(m => [m.nama_model, m])));
+  let modelHijabList = $state<ModelHijab[]>([]);
+  // Tarif per nama model. Hijab hanya punya upah steam; model baju menang bila nama sama.
+  type TarifModel = Partial<Pick<ModelBaju, "tarif_cutting" | "tarif_jahit" | "tarif_steam">>;
+  let modelBajuMap = $derived(
+    new Map<string, TarifModel>([
+      ...modelHijabList.map((m) => [m.nama_hijab, { tarif_steam: m.tarif_steam }] as [string, TarifModel]),
+      ...modelBajuList.map((m) => [m.nama_model, m] as [string, TarifModel]),
+    ]),
+  );
 
   const PRODUKSI_ROLES = new Set(["kepala_cutting", "kepala_jahit", "kepala_steam"]);
   const DIVISI_ROLE: Record<DivisiProduksi, UserProfile["role"]> = {
@@ -162,16 +171,18 @@
     loading = true;
     errorMsg = null;
     try {
-      const [penggajian, karyawan, pembayaran, models] = await Promise.all([
+      const [penggajian, karyawan, pembayaran, models, hijabList] = await Promise.all([
         getPenggajianPeriode(dateRange),
         getKaryawanList(),
         getPembayaranGajiPeriode(dateRange),
         getModelBajuList(),
+        getModelHijabList(false),
       ]);
       data = penggajian;
       karyawanList = karyawan;
       pembayaranList = pembayaran;
       modelBajuList = models;
+      modelHijabList = hijabList;
       const employeeMap = new Map(karyawan.map((k) => [k.uid, k]));
       data = penggajian.filter((row) => isProduksiPayrollRow(row, employeeMap));
 

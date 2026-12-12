@@ -310,6 +310,8 @@ export interface ModelHijab {
   harga_jual?: number;
   harga_jual_per_kanal?: Record<string, number>;
   harga_produksi?: number;
+  /** Upah steam per pcs hijab. */
+  tarif_steam?: number;
   aktif: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -746,6 +748,10 @@ export interface PekerjaanSteam {
   id?: string;
   uid: string;
   nama: string;
+  /** Data lama tanpa field ini = baju. */
+  jenis_produk?: 'baju' | 'hijab';
+  /** Terisi untuk hijab; `model_id` memuat id yang sama. */
+  model_hijab_id?: string;
   model_id: string;
   nama_model: string;
   warna_id?: string;
