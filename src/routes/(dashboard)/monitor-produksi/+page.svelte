@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { batchCache } from '$lib/stores/data-cache.svelte';
   import { getPerformaPerDivisi, type PerformaKaryawan, type DivisiKey } from '$lib/firebase/performa';
   import { STATUS_LABEL, type BatchProduksi, type StatusBatch } from '$lib/types';
@@ -191,6 +192,7 @@
           <Table.Row class="cursor-pointer" onclick={() => (location.href = `/monitor-produksi/${batch.id}`)}>
             <Table.Cell>
               <a href="/monitor-produksi/{batch.id}" class="block font-medium text-gray-900">{batch.nama_model}</a>
+              <span class="block select-all font-mono text-xs text-gray-600">{kodeBatch(batch)}</span>
               <span class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500">
                 {#if batch.kode_hex_warna}<span class="h-2.5 w-2.5 rounded-full ring-1 ring-black/10" style="background:{batch.kode_hex_warna}"></span>{/if}
                 {batch.nama_warna || 'Tanpa warna'} · {ukuranRingkas(batch)}

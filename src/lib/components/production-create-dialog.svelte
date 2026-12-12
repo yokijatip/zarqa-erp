@@ -1391,7 +1391,7 @@
                 onValueChange={(value) => (fPenugasanUid = value ?? "")}
               >
                 <Select.Trigger class="w-full">
-                  {filteredWorkers.find((worker) => worker.uid === fPenugasanUid)?.name ?? "â€” Pilih petugas â€”"}
+                  {filteredWorkers.find((worker) => worker.uid === fPenugasanUid)?.name ?? "— Pilih petugas —"}
                 </Select.Trigger>
                 <Select.Content preventScroll={false}>
                   {#each filteredWorkers as worker}

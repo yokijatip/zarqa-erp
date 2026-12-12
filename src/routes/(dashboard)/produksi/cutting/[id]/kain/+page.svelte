@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { page } from "$app/stores";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
@@ -199,6 +200,7 @@
     {#if batch}
       <div class="rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-3 text-right">
         <p class="text-sm font-semibold text-cyan-900">{batch.nama_model}</p>
+        <p class="select-all font-mono text-xs text-cyan-900">{kodeBatch(batch)}</p>
         <p class="text-xs text-cyan-700">{batch.nama_warna ?? "Tanpa warna"} · {fUkuran || "-"}</p>
       </div>
     {/if}

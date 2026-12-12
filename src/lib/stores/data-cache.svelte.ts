@@ -112,7 +112,7 @@ export const stokPotonganCache = createCache<StokPotongan[]>(getStokPotonganList
 /** Stok hijab/aksesori untuk pilihan komponen varian */
 export const stokHijabCache = createCache<StokHijab[]>(getStokHijabList, 300);
 
-/** Master model hijab â€” stale setelah 10 menit */
+/** Master model hijab — stale setelah 10 menit */
 export const modelHijabCache = createCache<ModelHijab[]>(() => getModelHijabList(false), 600);
 
 // ── Data keuangan (dipakai bersama Dashboard & Keuangan) ─────────────────────
@@ -142,6 +142,13 @@ export function invalidateStokKeluar(): void {
   barangJadiCache.invalidate();
   barangKeluarCache.invalidate();
   kasKeluarCache.invalidate();
+}
+
+// ── Helper: stok yang berubah oleh proses produksi ───────────────────────────
+export function invalidateStokProduksi(): void {
+  stokPotonganCache.invalidate();
+  barangJadiCache.invalidate();
+  stokHijabCache.invalidate();
 }
 
 // ── Helper: invalidate semua sekaligus (misal setelah mutasi besar) ──────────

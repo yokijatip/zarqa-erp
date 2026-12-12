@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import {
     batchCache,
     stokPotonganCache,
     karyawanCache,
+    invalidateStokProduksi,
+    stokKainCache,
   } from "$lib/stores/data-cache.svelte";
   import { userRole, currentUser } from "$lib/stores/auth.store";
   import {
@@ -170,6 +173,7 @@
       }
 
       batchCache.invalidate();
+      invalidateStokProduksi();
       quickOpen = false;
       quickBatch = null;
       await load(true);
@@ -208,7 +212,9 @@
     }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      list = list.filter((batch) => batch.nama_model.toLowerCase().includes(q));
+      list = list.filter((batch) =>
+        `${kodeBatch(batch)} ${batch.nama_model}`.toLowerCase().includes(q),
+      );
     }
     return list;
   });
@@ -326,6 +332,9 @@
   }
 
   async function refreshAll() {
+    // Order baru memotong stok; buang cache supaya halaman stok tidak basi.
+    invalidateStokProduksi();
+    stokKainCache.invalidate();
     await Promise.all([load(true), loadStock(true)]);
   }
 
@@ -357,6 +366,7 @@
     }
     if (completed) {
       batchCache.invalidate();
+      invalidateStokProduksi();
       await load(true);
     }
   }
@@ -528,7 +538,7 @@
       type="text"
       value={searchQuery}
       oninput={(event) => setSearchQuery((event.currentTarget as HTMLInputElement).value)}
-      placeholder="Cari nama model..."
+      placeholder="Cari nama model atau ID batch..."
       class="w-full rounded-lg border border-gray-200 bg-white py-2 pl-9 pr-4 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none"
     />
   </div>
@@ -612,6 +622,7 @@
                       <p class="text-sm font-medium text-gray-800">
                         {batch.nama_model}
                       </p>
+                      <span class="select-all font-mono text-xs text-gray-600">{kodeBatch(batch)}</span>
                       <span class="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-500">
                         {batch.jenis_produk === "hijab" ? "Hijab" : "Baju"}
                       </span>
@@ -756,6 +767,7 @@
             <span class="font-medium text-gray-800"
               >{quickBatch.nama_model}</span
             >
+            <span class="select-all font-mono text-gray-800">{kodeBatch(quickBatch)}</span>
             {#if quickBatch.nama_warna}
               · <span class="text-gray-600">{quickBatch.nama_warna}</span>
             {/if}

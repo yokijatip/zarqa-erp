@@ -4,6 +4,7 @@
     resolveRejectItem,
   } from "$lib/firebase/reject-items";
   import { currentUser } from "$lib/stores/auth.store";
+  import { invalidateStokProduksi } from "$lib/stores/data-cache.svelte";
   import type { RejectItem, AksiResolusiReject } from "$lib/types";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
@@ -75,6 +76,7 @@
         batchId: batchId ?? undefined,
         catatan: catatanInput[item.id]?.trim() || undefined,
       });
+      invalidateStokProduksi();
       if (batchId) await load(batchId);
       onResolved?.();
     } catch (e: any) {

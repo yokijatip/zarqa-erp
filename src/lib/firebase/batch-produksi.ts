@@ -15,8 +15,20 @@ import { createRejectItemsInTransaction } from './reject-items';
 import { appendSumberProduksiLot } from './barang-jadi';
 import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi, type SumberProduksi } from '$lib/types';
 import { pilihDokumenStok } from './stok-util';
+import { kodeBatch, kodeDasar } from '$lib/kode-batch';
 
 const COL = 'batch_produksi';
+
+/** Tambah nomor urut kalau ID yang sama sudah dipakai batch lain. */
+async function kodeUnik(dasar: string): Promise<string> {
+  const snap = await getDocs(
+    query(collection(db, COL), where('kode_batch', '>=', dasar), where('kode_batch', '<=', `${dasar}\uf8ff`)),
+  );
+  const terpakai = new Set(snap.docs.map((item) => item.data().kode_batch as string));
+  let kode = dasar;
+  for (let n = 2; terpakai.has(kode); n++) kode = `${dasar}-${n}`;
+  return kode;
+}
 
 // Reject yang ditemukan saat Steam sebenarnya cacat hasil Jahit — tukang steam
 // cuma menyetrika, tidak menjahit. Jadi kalau reject dicatat selagi batch masih
@@ -253,6 +265,7 @@ export async function createBatchProduksi(
   const ref = doc(collection(db, COL));
   const kainList = gabungkanKainDigunakan((data.kain_digunakan ?? []).filter((kain) => (kain.jumlah_dipakai ?? 0) > 0));
   const siapCutting = totalPcs > 0 && kainList.length > 0;
+  const kode_batch = await kodeUnik(kodeDasar(normalizedData, new Date()));
 
   await runTransaction(db, async (transaction) => {
     const kainEntries: Array<{
@@ -281,6 +294,7 @@ export async function createBatchProduksi(
 
     transaction.set(ref, {
       ...normalizedData,
+      kode_batch,
       kain_digunakan: siapCutting ? kainList : [],
       total_pcs: totalPcs,
       pcs_saat_ini: totalPcs,
@@ -429,6 +443,7 @@ async function createBatchHijabDariPotongan(
     : doc(db, 'stok_potongan', buildStokPotonganHijabDocId(modelHijabId, data.warna_id, data.nama_warna));
 
   const ref = doc(collection(db, COL));
+  const kode_batch = await kodeUnik(kodeDasar({ ...data, jenis_produk: 'hijab' }, new Date()));
   await runTransaction(db, async (transaction) => {
     const stokSnapshot = await transaction.get(stokRef);
     if (!stokSnapshot.exists()) {
@@ -464,6 +479,7 @@ async function createBatchHijabDariPotongan(
 
     transaction.set(ref, {
       ...data,
+      kode_batch,
       jenis_produk: 'hijab' as const,
       model_id: data.model_id || modelHijabId,
       model_hijab_id: modelHijabId,
@@ -506,6 +522,7 @@ export async function createBatchDariPotongan(
   }
 
   const ref = doc(collection(db, COL));
+  const kode_batch = await kodeUnik(kodeDasar(normalizedData, new Date()));
   await runTransaction(db, async (transaction) => {
     const stokSnapshots = await Promise.all(
       detailUkuran.map(async (du) => {
@@ -549,6 +566,7 @@ export async function createBatchDariPotongan(
 
     transaction.set(ref, {
       ...normalizedData,
+      kode_batch,
       kain_digunakan: [],
       total_pcs: totalPcs,
       pcs_saat_ini: totalPcs,
@@ -848,6 +866,10 @@ export async function splitJahitPartialToSteam(
   const childRiwayatRef = doc(collection(db, COL, childRef.id, 'riwayat_proses'));
 
   let createdChildId: string | null = null;
+  const induk = await getBatchById(batchId);
+  if (!induk) throw new Error('Batch tidak ditemukan');
+  // Pecahan setoran mendapat ID induk + nomor urut.
+  const kodeAnak = await kodeUnik(kodeBatch(induk));
 
   await runTransaction(db, async (transaction) => {
     const batchSnap = await transaction.get(batchRef);
@@ -891,6 +913,7 @@ export async function splitJahitPartialToSteam(
     }
 
     transaction.update(batchRef, {
+      kode_batch: kodeBatch(batch),
       detail_ukuran: remainingDetail,
       pcs_saat_ini: totalRemaining,
       updatedAt: serverTimestamp(),
@@ -927,6 +950,7 @@ export async function splitJahitPartialToSteam(
       const { id: _id, ...batchData } = batch as BatchProduksi;
       transaction.set(childRef, {
         ...batchData,
+        kode_batch: kodeAnak,
         detail_ukuran: childDetail,
         total_pcs: totalBerhasil,
         pcs_saat_ini: totalBerhasil,

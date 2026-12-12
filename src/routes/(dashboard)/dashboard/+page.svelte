@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { onMount, onDestroy, tick } from "svelte";
   import { Chart, registerables } from "chart.js";
   import type {
@@ -914,7 +915,7 @@
         <li class="flex items-center justify-between gap-3 py-2.5">
           <div class="min-w-0">
             <p class="truncate text-sm font-medium">{batch.nama_model}</p>
-            <p class="zq-soft text-xs">{batch.total_pcs} pcs</p>
+            <p class="zq-soft text-xs"><span class="select-all font-mono">{kodeBatch(batch)}</span> · {batch.total_pcs} pcs</p>
           </div>
           <span class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium {BADGE_COLOR[batch.status]}">{STATUS_PLAIN[batch.status]}</span>
         </li>

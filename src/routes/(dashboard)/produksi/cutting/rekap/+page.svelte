@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
@@ -95,6 +96,7 @@
       .filter((batch) => {
         if (!q) return true;
         return [
+          kodeBatch(batch),
           batch.nama_model,
           batch.nama_warna,
           batch.penugasan?.cutting?.nama,
@@ -167,7 +169,7 @@
           head: [["Tanggal", "Model", "Warna", "Jenis Kain", "Total Kain", "Estimasi", "Ukuran", "Status"]],
           body: group.rows.map((batch) => [
             formatDate(batch.createdAt),
-            batch.nama_model,
+            `${batch.nama_model}\n${kodeBatch(batch)}`,
             batch.nama_warna ?? "-",
             jenisKainText(batch.kain_digunakan),
             totalKainText(batch.kain_digunakan),
@@ -263,7 +265,7 @@
             {#each group.rows as batch}
               <Table.Row>
                 <Table.Cell class="text-xs text-gray-500">{formatDate(batch.createdAt)}</Table.Cell>
-                <Table.Cell>{batch.nama_model}</Table.Cell>
+                <Table.Cell>{batch.nama_model}<span class="block select-all font-mono text-xs text-gray-600">{kodeBatch(batch)}</span></Table.Cell>
                 <Table.Cell>{batch.nama_warna ?? "-"}</Table.Cell>
                 <Table.Cell class="text-sm text-gray-600">{jenisKainText(batch.kain_digunakan)}</Table.Cell>
                 <Table.Cell class="text-sm text-gray-600">{totalKainText(batch.kain_digunakan)}</Table.Cell>

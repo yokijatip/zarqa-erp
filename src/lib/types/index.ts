@@ -418,6 +418,8 @@ export interface SumberCutting {
 
 export interface BatchProduksi {
   id: string;
+  /** ID terbaca (lihat $lib/kode-batch). Batch lama tidak punya field ini. */
+  kode_batch?: string;
   /** Produk yang diproses. Batch lama tanpa field ini dianggap baju. */
   jenis_produk?: 'baju' | 'hijab';
   model_id: string;

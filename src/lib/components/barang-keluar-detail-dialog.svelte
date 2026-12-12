@@ -375,7 +375,7 @@
                     {item.status === "pending" ? "Pending" : "Keluar"}
                   </span>
                 </div>
-                {#if item.alasan_pending}
+                {#if item.status === "pending" && item.alasan_pending}
                   <p class="mt-1 text-xs text-amber-600">
                     {item.alasan_pending}
                   </p>

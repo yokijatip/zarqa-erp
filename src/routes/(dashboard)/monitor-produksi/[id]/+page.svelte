@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { kodeBatch } from '$lib/kode-batch';
   import { page } from "$app/stores";
   import { goto } from "$app/navigation";
   import {
@@ -17,6 +18,7 @@
     karyawanCache,
     batchCache,
     stokKainCache,
+    invalidateStokProduksi,
   } from "$lib/stores/data-cache.svelte";
   import { userRole, currentUser } from "$lib/stores/auth.store";
   import type {
@@ -810,6 +812,7 @@
       }
 
       batchCache.invalidate();
+      invalidateStokProduksi();
       if (currentAction.nextStatus === "CUTTING_DONE" && !batch.dari_potongan) {
         stokKainCache.invalidate();
       }
@@ -1058,6 +1061,7 @@
           </span>
         {/if}
       </div>
+      <p class="mt-1 text-sm text-gray-600">ID batch <span class="select-all font-mono font-semibold text-gray-900">{kodeBatch(batch)}</span></p>
       <div class="mt-1 flex items-center gap-2">
         <span
           class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold {STATUS_STYLE[
@@ -1390,13 +1394,17 @@
                       <span>{r.pcs_berhasil} pcs berhasil</span>
                     {/if}
                     {#if r.pcs_reject > 0}
-                      <button
-                        type="button"
-                        class="font-medium text-red-500 underline decoration-dotted underline-offset-2 hover:text-red-600"
-                        onclick={() => openRejectDialog()}
-                      >
-                        {r.pcs_reject} reject
-                      </button>
+                      {#if batch?.jenis_produk === "hijab"}
+                        <span class="font-medium text-red-500">{r.pcs_reject} reject</span>
+                      {:else}
+                        <button
+                          type="button"
+                          class="font-medium text-red-500 underline decoration-dotted underline-offset-2 hover:text-red-600"
+                          onclick={() => openRejectDialog()}
+                        >
+                          {r.pcs_reject} reject
+                        </button>
+                      {/if}
                     {/if}
                   </div>
                   {#if r.catatan}
@@ -1420,7 +1428,7 @@
               {#each sumberGroups as g}
                 <details class="rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2">
                   <summary class="cursor-pointer text-[11px] font-medium text-gray-600">
-                    Cutting {formatDateTime(g.batch.createdAt)} · {g.batch.nama_warna ?? g.batch.nama_model}
+                    Cutting <span class="font-mono">{kodeBatch(g.batch)}</span> · {formatDateTime(g.batch.createdAt)}
                     {#if g.dipakai > 0}<span class="text-gray-400"> · dipakai {g.dipakai} pcs</span>{/if}
                   </summary>
                   <div class="mt-2 space-y-2">
