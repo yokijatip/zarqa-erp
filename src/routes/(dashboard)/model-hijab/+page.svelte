@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import { onMount } from 'svelte';
   import { uploadToCloudinary } from '$lib/cloudinary';
   import {
@@ -48,6 +49,8 @@
   let fHargaJualPerKanal = $state<Record<string, string>>({});
   let fHargaJualKanalAktif = $state('default');
   let fHargaProduksi = $state('');
+  let fTarifCutting = $state('');
+  let fTarifJahit = $state('');
   let fTarifSteam = $state('');
   let kanalList = $state<KanalPenjualan[]>([]);
   let kanalHargaAktif = $derived(kanalList.filter((channel) => channel.aktif && channel.id !== 'gudang_central'));
@@ -140,6 +143,8 @@
     fHargaJualPerKanal = {};
     fHargaJualKanalAktif = 'default';
     fHargaProduksi = '';
+    fTarifCutting = '';
+    fTarifJahit = '';
     fTarifSteam = '';
   }
 
@@ -161,6 +166,8 @@
     );
     fHargaJualKanalAktif = 'default';
     fHargaProduksi = String(model.harga_produksi ?? 0);
+    fTarifCutting = String(model.tarif_cutting ?? 0);
+    fTarifJahit = String(model.tarif_jahit ?? 0);
     fTarifSteam = String(model.tarif_steam ?? 0);
     openForm = true;
   }
@@ -183,6 +190,8 @@
             .filter(([, price]) => price > 0),
         ),
         harga_produksi: Math.max(0, Number(fHargaProduksi) || 0),
+        tarif_cutting: Math.max(0, Number(fTarifCutting) || 0),
+        tarif_jahit: Math.max(0, Number(fTarifJahit) || 0),
         tarif_steam: Math.max(0, Number(fTarifSteam) || 0),
       };
       if (editingId) {
@@ -320,7 +329,7 @@
                     {/each}
                   </span>
                   <span class="font-medium">{(model.warna_tersedia ?? []).length} warna</span>
-                  <span class="ml-auto text-[11px] transition-transform group-open:rotate-180">⌄</span>
+                  <ChevronDownIcon class="size-4 shrink-0 ml-auto transition-transform group-open:rotate-180" />
                 </summary>
                 <div class="mt-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
                   {#each model.warna_tersedia ?? [] as warna}
@@ -339,7 +348,7 @@
             <div class="grid grid-cols-2 gap-3">
               <div><p class="text-[11px] text-muted-foreground">Harga jual / pcs</p><p class="mt-1 text-sm font-semibold text-foreground">{rupiah(model.harga_jual)}</p></div>
               <div><p class="text-[11px] text-muted-foreground">Harga produksi / pcs</p><p class="mt-1 text-sm font-semibold text-foreground">{rupiah(model.harga_produksi)}</p></div>
-              <div><p class="text-[11px] text-muted-foreground">Upah steam / pcs</p><p class="mt-1 text-sm font-semibold text-foreground">{rupiah(model.tarif_steam)}</p></div>
+              <div><p class="text-[11px] text-muted-foreground">Upah cutting · jahit · steam</p><p class="mt-1 text-sm font-semibold text-foreground">{rupiah(model.tarif_cutting ?? 0)} · {rupiah(model.tarif_jahit ?? 0)} · {rupiah(model.tarif_steam ?? 0)}</p></div>
             </div>
             {#each Object.entries(model.harga_jual_per_kanal ?? {}) as [channelId, price]}
               <div class="border-t pt-3">
@@ -400,7 +409,7 @@
                   {/each}
                 </div>
               {/if}
-              <span class="ml-2 shrink-0 text-muted-foreground">⌄</span>
+              <ChevronDownIcon class="size-4 shrink-0 ml-2 shrink-0 text-muted-foreground" />
             </Popover.Trigger>
             <Popover.Content class="w-[--bits-popover-anchor-width] overflow-hidden p-1" align="start">
               <div class="border-b border-border p-1">
@@ -461,6 +470,14 @@
           <div>
             <label for="model-hijab-production-price" class="mb-1 block text-xs font-medium">Harga produksi / pcs</label>
             <Input id="model-hijab-production-price" type="number" min="0" bind:value={fHargaProduksi} placeholder="0" />
+          </div>
+          <div>
+            <label for="model-hijab-cutting-rate" class="mb-1 block text-xs font-medium">Upah cutting / pcs</label>
+            <Input id="model-hijab-cutting-rate" type="number" min="0" bind:value={fTarifCutting} placeholder="0" />
+          </div>
+          <div>
+            <label for="model-hijab-sewing-rate" class="mb-1 block text-xs font-medium">Upah jahit / pcs</label>
+            <Input id="model-hijab-sewing-rate" type="number" min="0" bind:value={fTarifJahit} placeholder="0" />
           </div>
           <div>
             <label for="model-hijab-steam-rate" class="mb-1 block text-xs font-medium">Upah steam / pcs</label>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
   import { hargaJualUntukUkuran } from "$lib/sales/penjualan";
   import type { BarangKeluar, BarangKeluarItem, ModelBaju } from "$lib/types";
 
@@ -10,18 +11,55 @@
     modelList = [],
     onResolvePending,
     onCancelItem,
+    onReturItem,
   }: {
     open: boolean;
     riwayat: BarangKeluar | null;
     modelList?: ModelBaju[];
     onResolvePending?: (itemIndex: number) => Promise<void>;
     onCancelItem?: (itemIndex: number) => Promise<void>;
+    onReturItem?: (itemIndex: number, detail: { ukuran: string; jumlah_pcs: number }[]) => Promise<void>;
   } = $props();
 
   type BarisPekerja = { uid: string; nama: string; jumlah_pcs: number };
   let resolvingIndex = $state<number | null>(null);
   let cancellingIndex = $state<number | null>(null);
   let resolveError = $state<string | null>(null);
+  let returIndex = $state<number | null>(null);
+  let returQty = $state<Record<string, string>>({});
+  let returSaving = $state(false);
+  let returError = $state<string | null>(null);
+
+  $effect(() => {
+    if (!open) returIndex = null;
+  });
+
+  function bukaRetur(itemIndex: number) {
+    returIndex = returIndex === itemIndex ? null : itemIndex;
+    returQty = {};
+    returError = null;
+  }
+
+  async function simpanRetur(itemIndex: number, item: BarangKeluarItem) {
+    if (!onReturItem) return;
+    const detail = item.detail_keluar
+      .map((d) => ({ ukuran: d.ukuran, jumlah_pcs: Math.floor(Number(returQty[d.ukuran]) || 0), maks: d.jumlah_pcs }))
+      .filter((d) => d.jumlah_pcs !== 0);
+    if (detail.length === 0 || detail.some((d) => d.jumlah_pcs < 0 || d.jumlah_pcs > d.maks)) {
+      returError = "Isi jumlah retur, tidak boleh melebihi jumlah keluar.";
+      return;
+    }
+    returSaving = true;
+    returError = null;
+    try {
+      await onReturItem(itemIndex, detail.map(({ ukuran, jumlah_pcs }) => ({ ukuran, jumlah_pcs })));
+      returIndex = null;
+    } catch (e: any) {
+      returError = e?.message ?? "Gagal menyimpan retur.";
+    } finally {
+      returSaving = false;
+    }
+  }
 
   function listItems(r: BarangKeluar): BarangKeluarItem[] {
     return r.items && r.items.length > 0
@@ -65,6 +103,11 @@
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#039;");
+  }
+
+  // Varian bawaan "Reguler" tidak informatif; pakai nama modelnya.
+  function namaItem(item: BarangKeluarItem): string {
+    return item.nama_varian && item.nama_varian !== "Reguler" ? item.nama_varian : item.nama_model;
   }
 
   function formatTanggal(ts: any): string {
@@ -119,7 +162,7 @@
         return `
           <tr>
             <td>${index + 1}</td>
-            <td>${escapeHtml(item.nama_varian ?? item.nama_model)}${item.nama_varian && item.nama_varian !== item.nama_model ? `<br /><small>Model stok: ${escapeHtml(item.nama_model)}</small>` : ""}${item.nama_warna ? `<br /><small>${escapeHtml(item.nama_warna)}</small>` : ""}</td>
+            <td>${escapeHtml(namaItem(item))}${namaItem(item) !== item.nama_model ? `<br /><small>Model stok: ${escapeHtml(item.nama_model)}</small>` : ""}${item.nama_warna ? `<br /><small>${escapeHtml(item.nama_warna)}</small>` : ""}</td>
             <td>${detail}</td>
             <td class="right">${item.total_pcs} pcs</td>
             <td>${item.status === "pending" ? "Pending" : "Keluar"}</td>
@@ -336,6 +379,9 @@
           >
             Barang
           </p>
+          {#if resolveError && pendingItems.length === 0}
+            <p class="mb-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{resolveError}</p>
+          {/if}
           {#if pendingItems.length > 0}
             <div class="mb-2 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">
               <p class="text-xs text-amber-700">
@@ -352,9 +398,9 @@
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
                     <p class="text-sm font-medium text-gray-800">
-                      {item.nama_varian ?? item.nama_model}{item.nama_warna ? ` - ${item.nama_warna}` : ""}
+                      {namaItem(item)}{item.nama_warna ? ` - ${item.nama_warna}` : ""}
                     </p>
-                    {#if item.nama_varian && item.nama_varian !== item.nama_model}
+                    {#if namaItem(item) !== item.nama_model}
                       <p class="mt-0.5 text-xs text-gray-400">Model stok: {item.nama_model}</p>
                     {/if}
                     <div class="mt-1 space-y-0.5 text-xs text-gray-500">
@@ -386,6 +432,11 @@
                 </div>
                 {#if (item.status === "pending" && onResolvePending) || onCancelItem}
                   <div class="mt-2 flex justify-end gap-2">
+                    {#if onReturItem && item.status !== "pending" && item.jenis_produk !== "hijab"}
+                      <Button variant="outline" size="sm" class="h-8" onclick={() => bukaRetur(itemIndex)} disabled={returSaving || cancellingIndex !== null}>
+                        {returIndex === itemIndex ? "Tutup Retur" : "Retur Sebagian"}
+                      </Button>
+                    {/if}
                     <Button
                       variant="outline"
                       size="sm"
@@ -405,6 +456,24 @@
                         {resolvingIndex === itemIndex ? "Memproses..." : "Proses Pending"}
                       </Button>
                     {/if}
+                  </div>
+                {/if}
+                {#if returIndex === itemIndex}
+                  <div class="mt-2 space-y-2 border-t border-gray-200 pt-2">
+                    {#each item.detail_keluar as detail}
+                      <div class="flex items-center justify-between gap-3 text-xs">
+                        <label for="retur-{itemIndex}-{detail.ukuran}">{detail.ukuran} (keluar {detail.jumlah_pcs} pcs)</label>
+                        <Input id="retur-{itemIndex}-{detail.ukuran}" type="number" min="0" max={detail.jumlah_pcs} class="h-8 w-24" placeholder="0" bind:value={returQty[detail.ukuran]} />
+                      </div>
+                    {/each}
+                    {#if returError}
+                      <p class="text-xs font-medium text-red-700" role="alert">{returError}</p>
+                    {/if}
+                    <div class="flex justify-end">
+                      <Button size="sm" class="h-8" onclick={() => simpanRetur(itemIndex, item)} disabled={returSaving}>
+                        {returSaving ? "Menyimpan..." : "Simpan Retur"}
+                      </Button>
+                    </div>
                   </div>
                 {/if}
               </div>
@@ -437,7 +506,7 @@
                   <div
                     class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2"
                   >
-                    <p class="text-sm text-gray-400">Data lama</p>
+                    <p class="text-sm text-gray-400">Tanpa catatan pekerja</p>
                     <p class="text-sm font-medium text-gray-400">
                       {tahap.dataLama} pcs
                     </p>

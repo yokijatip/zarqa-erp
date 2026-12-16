@@ -334,7 +334,7 @@ export function salesListRows(data: BarangKeluar[], modelList: ModelBaju[]): Sal
       laba: detailRows.reduce((sum, item) => sum + item.laba, 0),
       label: items.length > 1
         ? `${items.length} barang`
-        : `${first?.nama_varian ?? first?.nama_model ?? row.nama_model}${first?.nama_warna ? ` - ${first.nama_warna}` : ''}`,
+        : `${(first?.nama_varian !== 'Reguler' ? first?.nama_varian : undefined) ?? first?.nama_model ?? row.nama_model}${first?.nama_warna ? ` - ${first.nama_warna}` : ''}`,
       original: row,
     };
   });

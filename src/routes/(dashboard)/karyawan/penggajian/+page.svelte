@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import { kasGajiCache } from "$lib/stores/data-cache.svelte";
+  import { tanggalLokal } from "$lib/utils";
   import {
     getPenggajianPeriode,
     hitungGajiKaryawan,
@@ -25,6 +28,7 @@
   import ShirtIcon from "@lucide/svelte/icons/shirt";
   import FlameIcon from "@lucide/svelte/icons/flame";
   import PackageIcon from "@lucide/svelte/icons/package";
+  import { sisaBelumDibayar } from "$lib/gaji-tercakup";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import PrinterIcon from "@lucide/svelte/icons/printer";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -82,11 +86,11 @@
   // ── Derived ────────────────────────────────────────────────────────
   let karyawanMap = $derived(new Map(karyawanList.map(k => [k.uid, k])));
   let modelHijabList = $state<ModelHijab[]>([]);
-  // Tarif per nama model. Hijab hanya punya upah steam; model baju menang bila nama sama.
+  // Tarif per nama model; model baju menang bila nama sama.
   type TarifModel = Partial<Pick<ModelBaju, "tarif_cutting" | "tarif_jahit" | "tarif_steam">>;
   let modelBajuMap = $derived(
     new Map<string, TarifModel>([
-      ...modelHijabList.map((m) => [m.nama_hijab, { tarif_steam: m.tarif_steam }] as [string, TarifModel]),
+      ...modelHijabList.map((m) => [m.nama_hijab, { tarif_cutting: m.tarif_cutting, tarif_jahit: m.tarif_jahit, tarif_steam: m.tarif_steam }] as [string, TarifModel]),
       ...modelBajuList.map((m) => [m.nama_model, m] as [string, TarifModel]),
     ]),
   );
@@ -100,7 +104,7 @@
 
   function isProduksiPayrollRow(row: Awaited<ReturnType<typeof getPenggajianPeriode>>[number], employeeMap: Map<string, UserProfile>): boolean {
     const employee = employeeMap.get(row.uid);
-    return !!employee && employee.status_kerja !== "nonaktif" && employee.role === DIVISI_ROLE[row.divisi];
+    return !!employee && employee.role === DIVISI_ROLE[row.divisi];
   }
 
   let karyawanReguler = $derived.by(() =>
@@ -130,15 +134,8 @@
   );
 
   let stats = $derived.by(() => {
-    // Hitung pcs baju unik per batch agar tidak berlipat 3x dari total pengerjaan divisi
-    const batchPcsMap = new Map<string, number>();
-    for (const d of filteredData) {
-      for (const b of d.breakdown) {
-        const key = `${b.batch_id}__${b.nama_model}__${b.ukuran}`;
-        batchPcsMap.set(key, Math.max(batchPcsMap.get(key) ?? 0, b.pcs));
-      }
-    }
-    const totalPcs = [...batchPcsMap.values()].reduce((s, v) => s + v, 0);
+    // Total pekerjaan semua divisi; harus sama dengan jumlah pcs di tiap kartu karyawan.
+    const totalPcs = filteredData.reduce((sum, d) => sum + d.total_pcs, 0);
     const totalKaryawan = new Set(filteredData.map(d => d.uid)).size;
     const belumDicetak = filteredData.filter(d => !printedSet.has(d.uid)).length;
     return { totalPcs, totalKaryawan, belumDicetak };
@@ -156,6 +153,10 @@
     const fmt = (d: Date) => d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
     return `${fmt(dateRange.start)} — ${fmt(dateRange.end)}`;
   });
+
+  function belumDibayar(row: (typeof data)[0], bayar = pembayaranList): (typeof data)[0] {
+    return sisaBelumDibayar(row, bayar);
+  }
 
   // ── Helpers ────────────────────────────────────────────────────────
   function rupiah(n: number): string {
@@ -184,13 +185,21 @@
       modelBajuList = models;
       modelHijabList = hijabList;
       const employeeMap = new Map(karyawan.map((k) => [k.uid, k]));
-      data = penggajian.filter((row) => isProduksiPayrollRow(row, employeeMap));
+      // Karyawan nonaktif hanya tampil selama upahnya belum lunas.
+      data = penggajian.filter((row) =>
+        isProduksiPayrollRow(row, employeeMap) &&
+        (employeeMap.get(row.uid)?.status_kerja !== "nonaktif" || sisaBelumDibayar(row, pembayaran).total_pcs > 0),
+      );
 
       const paidSet = new Set<string>();
       for (const p of pembayaran) {
         if (p.karyawan_uid) {
           paidSet.add(p.karyawan_uid);
         }
+      }
+      for (const row of data) {
+        if (belumDibayar(row, pembayaran).total_pcs > 0) paidSet.delete(row.uid);
+        else paidSet.add(row.uid);
       }
       printedSet = paidSet;
     } catch (e) {
@@ -207,7 +216,10 @@
   });
 
   // ── Dialog Cetak ──────────────────────────────────────────────────
-  function bukaDialogCetak(k: (typeof data)[0]) {
+  function bukaDialogCetak(baris: (typeof data)[0]) {
+    // Masih ada yang belum dibayar: hanya itu yang dihitung. Selain itu cetak ulang semuanya.
+    const sisa = belumDibayar(baris);
+    const k = sisa.total_pcs > 0 ? sisa : baris;
     selectedKaryawan = k;
     // Inisialisasi tarif inputs dari breakdown (unique per model)
     // Jika model baju memiliki tarif default per divisi, isi sebagai nilai awal
@@ -220,9 +232,13 @@
         else if (k.divisi === "Jahit" && mObj.tarif_jahit) defaultTarif = String(mObj.tarif_jahit);
         else if (k.divisi === "Steam" && mObj.tarif_steam) defaultTarif = String(mObj.tarif_steam);
       }
+      // Cetak ulang memakai tarif yang benar-benar dibayarkan.
+      const dibayar = sisa.total_pcs > 0 ? undefined : pembayaranList
+        .find((p) => p.karyawan_uid === k.uid && p.divisi === k.divisi)
+        ?.detail_per_model.find((d) => d.nama_model === modelName);
       return {
         nama_model: modelName,
-        tarif: defaultTarif,
+        tarif: dibayar ? String(dibayar.tarif) : defaultTarif,
       };
     });
     calculatedSalary = null;
@@ -364,39 +380,41 @@
 
       footerHalaman(doc);
 
-      const tanggal = new Date().toISOString().slice(0, 10);
-      doc.save(`gaji-${selectedKaryawan.nama.replace(/\s+/g, '-')}-${tanggal}.pdf`);
-
       // Simpan status pembayaran ke Firestore agar persisten setelah refresh
       let activeUser: any = null;
       const unsub = currentUser.subscribe(u => (activeUser = u));
       unsub();
 
-      await simpanPembayaranGaji({
-        karyawan_uid: selectedKaryawan.uid,
-        karyawan_nama: selectedKaryawan.nama,
-        divisi: selectedKaryawan.divisi,
-        periode_start: dateRange ? dateRange.start.toISOString() : new Date().toISOString(),
-        periode_end: dateRange ? dateRange.end.toISOString() : new Date().toISOString(),
-        total_pcs: selectedKaryawan.total_pcs,
-        total_gaji: calculatedSalary.total_gaji,
-        detail_per_model: calculatedSalary.detail_per_model.map(d => ({
-          nama_model: d.nama_model,
-          total_pcs: d.total_pcs,
-          tarif: d.tarif,
-          subtotal: d.subtotal,
-        })),
-        created_by_uid: activeUser?.uid,
-        created_by_nama: activeUser?.displayName || activeUser?.nama || activeUser?.email || "Admin",
-      });
+      // Cetak ulang hanya mengunduh slip; pembayaran tidak dicatat dua kali.
+      if (!printedSet.has(selectedKaryawan.uid)) {
+        await simpanPembayaranGaji({
+          karyawan_uid: selectedKaryawan.uid,
+          karyawan_nama: selectedKaryawan.nama,
+          divisi: selectedKaryawan.divisi,
+          periode_start: (dateRange?.start ?? new Date(0)).toISOString(),
+          periode_end: dateRange ? dateRange.end.toISOString() : new Date().toISOString(),
+          total_pcs: selectedKaryawan.total_pcs,
+          total_gaji: calculatedSalary.total_gaji,
+          detail_per_model: calculatedSalary.detail_per_model.map(d => ({
+            nama_model: d.nama_model,
+            total_pcs: d.total_pcs,
+            tarif: d.tarif,
+            subtotal: d.subtotal,
+          })),
+          created_by_uid: activeUser?.uid,
+          created_by_nama: activeUser?.name || activeUser?.email || "Admin",
+        }, { waktuKerja: selectedKaryawan.breakdown.flatMap((b) => b.waktu ?? []) });
+      }
+      kasGajiCache.invalidate();
+      doc.save(`gaji-${selectedKaryawan.nama.replace(/\s+/g, '-')}-${tanggalLokal()}.pdf`);
 
       // Tandai sudah dicetak
-      printedSet.add(selectedKaryawan.uid);
-      printedSet = new Set(printedSet);
       cetakDialogOpen = false;
+      await load();
     } catch (e) {
       console.error("Gagal membuat PDF:", e);
-      errorMsg = "Gagal membuat PDF.";
+      errorMsg = e instanceof Error ? e.message : "Gagal membuat PDF.";
+      cetakDialogOpen = false;
     } finally {
       exportingPdf = false;
     }
@@ -453,32 +471,36 @@
 
       footerHalaman(doc);
 
-      const tanggal = new Date().toISOString().slice(0, 10);
-      doc.save(`gaji-reguler-${selectedReguler.name.replace(/\s+/g, "-")}-${tanggal}.pdf`);
 
       let activeUser: any = null;
       const unsub = currentUser.subscribe(u => (activeUser = u));
       unsub();
 
-      await simpanPembayaranGaji({
-        karyawan_uid: selectedReguler.uid,
-        karyawan_nama: selectedReguler.name,
-        divisi: selectedReguler.divisi || selectedReguler.jabatan || "Karyawan Reguler",
-        periode_start: dateRange ? dateRange.start.toISOString() : new Date().toISOString(),
-        periode_end: dateRange ? dateRange.end.toISOString() : new Date().toISOString(),
-        total_pcs: 0,
-        total_gaji: nominal,
-        detail_per_model: [],
-        created_by_uid: activeUser?.uid,
-        created_by_nama: activeUser?.displayName || activeUser?.nama || activeUser?.email || "Admin",
-      });
+      // Cetak ulang hanya mengunduh slip; pembayaran tidak dicatat dua kali.
+      if (!printedSet.has(selectedReguler.uid)) {
+        await simpanPembayaranGaji({
+          karyawan_uid: selectedReguler.uid,
+          karyawan_nama: selectedReguler.name,
+          divisi: selectedReguler.divisi || selectedReguler.jabatan || "Karyawan Reguler",
+          periode_start: dateRange ? dateRange.start.toISOString() : new Date().toISOString(),
+          periode_end: dateRange ? dateRange.end.toISOString() : new Date().toISOString(),
+          total_pcs: 0,
+          total_gaji: nominal,
+          detail_per_model: [],
+          created_by_uid: activeUser?.uid,
+          created_by_nama: activeUser?.name || activeUser?.email || "Admin",
+        }, { satuPerBulan: selectedReguler.tipe_penggajian === "bulanan" });
+      }
+      kasGajiCache.invalidate();
+      doc.save(`gaji-reguler-${selectedReguler.name.replace(/\s+/g, "-")}-${tanggalLokal()}.pdf`);
 
       printedSet.add(selectedReguler.uid);
       printedSet = new Set(printedSet);
       regulerDialogOpen = false;
     } catch (e) {
       console.error("Gagal membuat PDF reguler:", e);
-      errorMsg = "Gagal membuat PDF gaji reguler.";
+      errorMsg = e instanceof Error ? e.message : "Gagal membuat PDF gaji reguler.";
+      regulerDialogOpen = false;
     } finally {
       exportingPdf = false;
     }
@@ -508,20 +530,17 @@
       const rows = data.map((d, index) => {
         const k = karyawanMap.get(d.uid);
         const sudahDibayar = printedSet.has(d.uid);
-        const pembayaranRec = pembayaranList.find(p => p.karyawan_uid === d.uid);
+        const bayar = pembayaranList.filter(p => p.karyawan_uid === d.uid && p.divisi === d.divisi);
+        const sisa = belumDibayar(d);
 
-        let totalGajiKaryawan = 0;
-        let rincianTarifStr = "";
+        let totalGajiKaryawan = bayar.reduce((sum, p) => sum + p.total_gaji, 0);
+        const rincian = bayar
+          .flatMap(p => p.detail_per_model ?? [])
+          .map(m => `${m.nama_model} (${m.total_pcs} pcs @ ${rupiah(m.tarif)})`);
 
-        if (pembayaranRec) {
-          totalGajiKaryawan = pembayaranRec.total_gaji;
-          rincianTarifStr = (pembayaranRec.detail_per_model || [])
-            .map(m => `${m.nama_model} (${m.total_pcs} pcs @ ${rupiah(m.tarif)})`)
-            .join(", ");
-        } else {
-          // Hitung dari tarif default model jika ada
-          const uniqueModels = [...new Set(d.breakdown.map(b => b.nama_model))];
-          const tarifList: TarifCetakInput[] = uniqueModels.map(modelName => {
+        if (sisa.total_pcs > 0) {
+          // Sisa yang belum dibayar diperkirakan dari tarif default model.
+          const tarifList: TarifCetakInput[] = [...new Set(sisa.breakdown.map(b => b.nama_model))].map(modelName => {
             const mObj = modelBajuMap.get(modelName);
             let t = 0;
             if (mObj) {
@@ -531,12 +550,12 @@
             }
             return { nama_model: modelName, tarif_per_pcs: t };
           });
-          const cal = hitungGajiKaryawan(d, tarifList);
-          totalGajiKaryawan = cal.total_gaji;
-          rincianTarifStr = cal.detail_per_model
-            .map(m => `${m.nama_model} (${m.total_pcs} pcs${m.tarif > 0 ? ` @ ${rupiah(m.tarif)}` : ""})`)
-            .join(", ");
+          const cal = hitungGajiKaryawan(sisa, tarifList);
+          totalGajiKaryawan += cal.total_gaji;
+          rincian.push(...cal.detail_per_model
+            .map(m => `${m.nama_model} (${m.total_pcs} pcs${m.tarif > 0 ? ` @ ${rupiah(m.tarif)}` : ""})`));
         }
+        const rincianTarifStr = rincian.join(", ");
 
         totalGajiSemua += totalGajiKaryawan;
 
@@ -548,7 +567,7 @@
           `${d.total_pcs} pcs`,
           rincianTarifStr || "—",
           rupiah(totalGajiKaryawan),
-          sudahDibayar ? "Sudah Dibayar" : "Belum Dibayar",
+          sudahDibayar ? "Sudah Dibayar" : bayar.length > 0 ? "Sebagian" : "Belum Dibayar",
         ];
       });
 
@@ -598,7 +617,7 @@
 
       footerHalaman(doc);
 
-      const tanggal = new Date().toISOString().slice(0, 10);
+      const tanggal = tanggalLokal();
       doc.save(`rekap-gaji-keseluruhan-${tanggal}.pdf`);
     } catch (e) {
       console.error("Gagal membuat PDF rekap:", e);
@@ -634,7 +653,6 @@
   <div class="flex items-center gap-2 flex-wrap">
     <Button
       variant="default"
-      class="bg-indigo-600 hover:bg-indigo-700 text-white"
       onclick={exportRekapKeseluruhanPdf}
       disabled={payrollMode !== "produksi" || exportingRekap || data.length === 0}
     >
@@ -673,7 +691,7 @@
 <!-- ── Stats ──────────────────────────────────────────────────────── -->
 <div class="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
   {#if payrollMode === "produksi"}
-    <StatCard title="Total Pcs" value={stats.totalPcs} icon={PackageIcon} {loading} footerSubtext="pcs diselesaikan" />
+    <StatCard title="Total Pcs" value={stats.totalPcs} icon={PackageIcon} {loading} footerSubtext="pcs dikerjakan, semua divisi" />
     <StatCard title="Karyawan Produksi" value={stats.totalKaryawan} icon={BanknoteIcon} {loading} footerSubtext="dalam periode ini" />
     <StatCard
       title="Belum Dibayar"
@@ -777,6 +795,9 @@
             <div>
               <p class="font-semibold text-gray-800">{k.nama}</p>
               <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                {#if karyawanMap.get(k.uid)?.status_kerja === "nonaktif"}
+                  <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">Nonaktif</span>
+                {/if}
                 <span class="rounded-full bg-{cfg.color}-50 px-2 py-0.5 text-xs font-medium text-{cfg.color}-700">
                   {cfg.label}
                 </span>
@@ -800,6 +821,9 @@
           <div class="text-right">
             <p class="text-sm font-semibold text-gray-800">{k.total_pcs} pcs</p>
             <p class="text-xs text-gray-500">{k.jumlah_batch} batch</p>
+            {#if !printedSet.has(k.uid) && belumDibayar(k).total_pcs < k.total_pcs}
+              <p class="text-xs font-medium text-amber-700">{belumDibayar(k).total_pcs} pcs belum dibayar</p>
+            {/if}
           </div>
         </div>
 
@@ -808,7 +832,7 @@
           <details class="group mt-3 border-t border-gray-100 pt-3">
             <summary class="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-gray-600 hover:text-gray-900">
               <span>Lihat rincian pekerjaan ({k.breakdown.length} baris)</span>
-              <span class="text-xs transition-transform group-open:rotate-180">⌄</span>
+              <ChevronDownIcon class="size-4 shrink-0 transition-transform group-open:rotate-180" />
             </summary>
             <div class="mt-3 max-h-80 overflow-auto">
               <Table.Root>
@@ -937,7 +961,7 @@
         Cetak Gaji: {selectedKaryawan?.nama}
       </Dialog.Title>
       <Dialog.Description>
-        Masukkan tarif per pcs untuk setiap model baju yang dikerjakan.
+        Masukkan tarif per pcs untuk setiap model yang dikerjakan.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -945,7 +969,7 @@
       <div class="space-y-4">
         <!-- Info Karyawan -->
         <div class="rounded-lg bg-gray-50 p-3">
-          <div class="grid grid-cols-2 gap-2 text-sm">
+          <div class="space-y-2 text-sm">
             <div class="flex justify-between">
               <span class="text-gray-500">Divisi</span>
               <span class="font-medium">{selectedKaryawan.divisi}</span>
@@ -954,7 +978,7 @@
               <span class="text-gray-500">Total Pcs</span>
               <span class="font-medium">{selectedKaryawan.total_pcs} pcs</span>
             </div>
-            <div class="flex justify-between col-span-2">
+            <div class="flex justify-between">
               <span class="text-gray-500">Periode</span>
               <span class="font-medium">{periodeLabel}</span>
             </div>
@@ -966,7 +990,7 @@
           <details class="group">
             <summary class="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-gray-600 hover:text-gray-900">
               <span>Rincian pekerjaan ({selectedKaryawan.breakdown.length} baris)</span>
-              <span class="text-xs transition-transform group-open:rotate-180">⌄</span>
+              <ChevronDownIcon class="size-4 shrink-0 transition-transform group-open:rotate-180" />
             </summary>
             <div class="mt-2 rounded-lg border border-gray-200">
               <Table.Root>
@@ -995,7 +1019,7 @@
 
         <!-- Input Tarif per Model -->
         <div>
-          <p class="text-sm font-semibold text-gray-700 mb-2">Tarif per Model Baju</p>
+          <p class="text-sm font-semibold text-gray-700 mb-2">Tarif per Model</p>
           <div class="space-y-3">
             {#each tarifInputs as input, i}
               {@const modelData = calculatedSalary?.detail_per_model.find(d => d.nama_model === input.nama_model)}
@@ -1036,8 +1060,8 @@
               <span class="text-lg font-semibold text-gray-800">Total Gaji</span>
               <span class="text-2xl font-bold text-green-700">{rupiah(calculatedSalary.total_gaji)}</span>
             </div>
-            {#if calculatedSalary.total_gaji === 0}
-              <p class="text-xs text-amber-600 mt-1">Belum ada tarif yang diisi</p>
+            {#if tarifInputs.some((t) => !Number(t.tarif))}
+              <p class="text-xs text-amber-600 mt-1">Isi tarif semua model. Pcs tanpa tarif akan tercatat lunas Rp0.</p>
             {/if}
           </div>
         {/if}
@@ -1046,7 +1070,7 @@
 
     <Dialog.Footer class="gap-2">
       <Button variant="outline" onclick={() => (cetakDialogOpen = false)}>Batal</Button>
-      <Button onclick={exportPdf} disabled={exportingPdf || !calculatedSalary || calculatedSalary.total_gaji === 0}>
+      <Button onclick={exportPdf} disabled={exportingPdf || !calculatedSalary || tarifInputs.some((t) => !Number(t.tarif))}>
         <DownloadIcon class="h-4 w-4" />
         {exportingPdf ? "Membuat PDF..." : "Cetak & Bayar"}
       </Button>

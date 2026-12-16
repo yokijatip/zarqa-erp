@@ -12,6 +12,7 @@ import {
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from './config';
 import { uploadToCloudinary } from '$lib/cloudinary';
+import { alasanAksesDitolak } from '$lib/akses-akun';
 import type { UserProfile } from '$lib/types';
 
 // Role yang diizinkan login ke web admin
@@ -24,6 +25,11 @@ export async function login(email: string, password: string): Promise<UserProfil
   if (!profile) {
     await signOut(auth);
     throw new Error('Profil user tidak ditemukan.');
+  }
+  const ditolak = alasanAksesDitolak(profile);
+  if (ditolak) {
+    await signOut(auth);
+    throw new Error(ditolak);
   }
   if (!WEB_ALLOWED_ROLES.includes(profile.role)) {
     await signOut(auth);

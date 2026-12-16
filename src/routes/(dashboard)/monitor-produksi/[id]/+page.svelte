@@ -256,9 +256,8 @@
       !!batch &&
       batch.status !== "COMPLETED",
   );
-  let canDelete = $derived(
-    canManage,
-  );
+  let canDelete = $derived(canManage && !batch?.stok_potongan_synced);
+  let canEdit = $derived(canDelete && !batch?.dari_potongan);
 
   // ── Delete dialog ─────────────────────────────────────────────────
   let deleteOpen = $state(false);
@@ -622,7 +621,7 @@
   function hitungHari(createdAt: any): number {
     if (!createdAt) return 0;
     const d = createdAt.toDate ? createdAt.toDate() : new Date(createdAt);
-    return Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+    return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
   }
 
   function formatDate(ts: any): string {
@@ -1121,7 +1120,7 @@
           {currentAction.label}
         </Button>
       {/if}
-      {#if canManage || canDelete}
+      {#if canManage}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger>
             {#snippet child({ props })}
@@ -1132,10 +1131,12 @@
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="end">
             {#if canManage}
-              <DropdownMenu.Item onclick={openEditDialog}>
-                <PencilIcon class="mr-2 h-4 w-4" />
-                Edit Kuantitas
-              </DropdownMenu.Item>
+              {#if canEdit}
+                <DropdownMenu.Item onclick={openEditDialog}>
+                  <PencilIcon class="mr-2 h-4 w-4" />
+                  Edit Kuantitas
+                </DropdownMenu.Item>
+              {/if}
               <DropdownMenu.Item onclick={openPenugasanDialog}>
                 <UsersIcon class="mr-2 h-4 w-4" />
                 Ganti Penugasan
@@ -1394,17 +1395,13 @@
                       <span>{r.pcs_berhasil} pcs berhasil</span>
                     {/if}
                     {#if r.pcs_reject > 0}
-                      {#if batch?.jenis_produk === "hijab"}
-                        <span class="font-medium text-red-500">{r.pcs_reject} reject</span>
-                      {:else}
-                        <button
-                          type="button"
-                          class="font-medium text-red-500 underline decoration-dotted underline-offset-2 hover:text-red-600"
-                          onclick={() => openRejectDialog()}
-                        >
-                          {r.pcs_reject} reject
-                        </button>
-                      {/if}
+                      <button
+                        type="button"
+                        class="font-medium text-red-500 underline decoration-dotted underline-offset-2 hover:text-red-600"
+                        onclick={() => openRejectDialog()}
+                      >
+                        {r.pcs_reject} reject
+                      </button>
                     {/if}
                   </div>
                   {#if r.catatan}
@@ -1468,7 +1465,13 @@
             >{batch.nama_model}</span
           >
           akan dihapus permanen.
-          {#if ["CUTTING_DONE", "JAHIT_IN_PROGRESS", "JAHIT_DONE", "STEAM_IN_PROGRESS", "STEAM_DONE"].includes(batch.status)}
+          {#if batch.dari_potongan}
+            <br /><span class="text-amber-700 text-xs font-medium"
+              >{batch.status === "CUTTING_DONE" || batch.status === "JAHIT_IN_PROGRESS"
+                ? "Sisa potongan batch ini akan dikembalikan ke stok potongan."
+                : "Hasil jahit batch ini tidak dikembalikan ke stok potongan."}</span
+            >
+          {:else if batch.stok_kain_dipotong}
             <br /><span class="text-amber-700 text-xs font-medium"
               >Stok kain yang sudah dipotong akan dikembalikan otomatis.</span
             >
@@ -1717,13 +1720,7 @@
                   ? "Jahit"
                   : "Steam"}
             </p>
-            {#if currentAssignedWorker && batch?.status !== "STEAM_IN_PROGRESS"}
-              <div
-                class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-800"
-              >
-                {currentAssignedWorker.nama}
-              </div>
-            {:else if actionWorkers.length === 0}
+            {#if actionWorkers.length === 0}
               <p class="text-xs text-amber-600">
                 Belum ada akun petugas yang sesuai di sistem.
               </p>
@@ -1774,7 +1771,7 @@
                   </div>
                 {/if}
               </div>
-              <p class="mt-2 text-xs text-gray-400">Hijab tidak memakai ukuran. Hasil boleh disetor sebagian; sisanya tetap menjadi pekerjaan Jahit.</p>
+              <p class="mt-2 text-xs text-gray-400">Hijab tidak memakai ukuran. Berhasil dan reject harus berjumlah {actionTotalRemaining} pcs.</p>
             </div>
           {:else}
           <!-- Tabel per-ukuran -->
@@ -1866,7 +1863,7 @@
                   >
                   <td
                     class="px-3 py-2 text-center text-xs font-semibold text-gray-700"
-                    >{actionMaxPcs}</td
+                    >{batch.detail_ukuran.reduce((n, du, i) => n + (actionOriginalBySize[i] ?? du.jumlah_pcs), 0)}</td
                   >
                   <td
                     class="px-3 py-2 text-center text-xs font-semibold text-gray-700"

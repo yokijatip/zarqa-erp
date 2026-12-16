@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { onMount } from "svelte";
   import { currentUser, userRole } from "$lib/stores/auth.store";
   import {
@@ -19,7 +20,7 @@
 
   let budgets = $state<BudgetBulanan[]>([]);
   let transaksi = $state<TransaksiKeuangan[]>([]);
-  let bulan = $state(new Date().toISOString().slice(0, 7));
+  let bulan = $state(tanggalLokal().slice(0, 7));
   let formOpen = $state(false);
   let editing = $state<BudgetBulanan | null>(null);
   let kategori = $state<KategoriPengeluaran>("operasional");
@@ -46,7 +47,7 @@
       .filter((trx) => {
         if (trx.tipe !== "pengeluaran" || isInventoryPurchase(trx) || trx.kategori !== item.kategori) return false;
         const date = trx.tanggal?.toDate?.() ?? new Date(trx.tanggal as unknown as string);
-        return date.toISOString().slice(0, 7) === item.bulan;
+        return tanggalLokal(date).slice(0, 7) === item.bulan;
       })
       .reduce((sum, trx) => sum + trx.nominal, 0);
   }

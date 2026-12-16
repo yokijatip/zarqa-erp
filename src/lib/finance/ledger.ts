@@ -360,11 +360,18 @@ export function estimasiGajiPeriode(
   if (!range) return 0;
   const akhir = range.end > sekarang ? sekarang : range.end;
   if (akhir < range.start) return 0;
-  const hari = Math.max(1, Math.ceil((akhir.getTime() - range.start.getTime()) / HARI_MS) + 1);
+  // Jumlah hari kalender, termasuk hari pertama dan terakhir.
+  const hari = Math.round((awalHari(akhir) - awalHari(range.start)) / HARI_MS) + 1;
   if (tipe === 'harian') return nominal * hari;
   if (tipe === 'mingguan') return nominal * Math.ceil(hari / 7);
   if (tipe === 'tahunan') return Math.round((nominal / 365) * hari);
-  return Math.round((nominal / 30) * hari);
+  // Bulanan dibagi panjang bulannya, supaya satu bulan penuh pas satu kali gaji.
+  let total = 0;
+  const d = new Date(range.start);
+  for (let i = 0; i < hari; i++, d.setDate(d.getDate() + 1)) {
+    total += nominal / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  }
+  return Math.round(total);
 }
 
 export type BarisGajiReguler = { uid: string; nama: string; role: string; tipe: string; nominal: number };
@@ -469,4 +476,13 @@ export function labelPeriode(range: DateRange): string {
   if (!range) return 'Semua waktu';
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
   return `${fmt(range.start)} - ${fmt(range.end)}`;
+}
+
+/** Akhir hari dari tanggal tutup buku terbaru; data sampai titik ini terkunci. */
+export function batasTutupBuku(tanggalTutup: (Date | null | undefined)[]): Date | null {
+  const terakhir = Math.max(0, ...tanggalTutup.map((t) => t?.getTime() ?? 0));
+  if (!terakhir) return null;
+  const batas = new Date(terakhir);
+  batas.setHours(23, 59, 59, 999);
+  return batas;
 }

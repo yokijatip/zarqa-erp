@@ -202,11 +202,7 @@
   }
 
   function getModelStatus(model: ModelGroup): "kosong" | "kritis" | "low" | "aman" {
-    const total = getModelTotal(model);
-    const hasEmptySize = [...model.colors.values()].some((color) =>
-      color.items.some((item) => item.stok_tersedia === 0),
-    );
-    if (total === 0 || hasEmptySize) return "kosong";
+    if (getModelTotal(model) === 0) return "kosong";
     const hasKritis = [...model.colors.values()].some((c) =>
       c.items.some((i) => i.stok_tersedia > 0 && i.stok_tersedia <= KRITIS_THRESHOLD),
     );
@@ -220,7 +216,7 @@
 
   function getColorStatus(color: ColorGroup): "kosong" | "kritis" | "low" | "aman" {
     const total = getColorTotal(color);
-    if (total === 0 || color.items.some((item) => item.stok_tersedia === 0)) return "kosong";
+    if (total === 0) return "kosong";
     const hasKritis = color.items.some(
       (i) => i.stok_tersedia > 0 && i.stok_tersedia <= KRITIS_THRESHOLD,
     );
@@ -459,6 +455,7 @@
             { nama_warna: warna.nama_warna, kode_hex_warna: warna.kode_hex },
             meta,
           );
+          barangJadiCache.invalidate();
         }
       } else {
         const items = selectedModel.ukuran_tersedia
@@ -471,6 +468,7 @@
           undefined,
           meta,
         );
+        barangJadiCache.invalidate();
       }
       openTambah = false;
       await load(true);
@@ -641,7 +639,7 @@
 
   <!-- Filter Status -->
   <div class="flex items-center gap-1.5 flex-wrap">
-    {#each [["semua", "Semua"], ["kritis", "🔴 Kritis"], ["low", "🟡 Menipis"], ["kosong", "⚫ Habis"]] as const as [val, lbl]}
+    {#each [["semua", "Semua"], ["kritis", "Kritis", "bg-red-500"], ["low", "Menipis", "bg-amber-400"], ["kosong", "Habis", "bg-gray-900"]] as const as [val, lbl, dot]}
       <button
         onclick={() => (filterStatus = val)}
         class="rounded-full border px-3 py-1 text-xs font-medium transition {filterStatus ===
@@ -649,6 +647,7 @@
           ? 'border-gray-800 bg-gray-800 text-white'
           : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700'}"
       >
+        {#if dot}<span class="mr-1 inline-block size-2 rounded-full {dot}"></span>{/if}
         {lbl}
         {#if val !== "semua"}
           <span class="ml-1 opacity-60">
@@ -660,7 +659,7 @@
   </div>
 
   <!-- Sort -->
-  <div class="flex items-center gap-1.5 ml-auto">
+  <div class="flex flex-wrap items-center gap-1.5 sm:ml-auto">
     <span class="text-xs text-gray-400">Urutkan:</span>
     {#each [["kritis", "Kritis Dulu"], ["terbanyak", "Terbanyak"], ["keluar", "Paling Laku"], ["nama", "A–Z"]] as const as [val, lbl]}
       <Button

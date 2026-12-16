@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import {
@@ -156,7 +157,7 @@
   function tsToInputDate(ts: any): string {
     if (!ts) return "";
     const d = ts.toDate ? ts.toDate() : new Date(ts);
-    return d.toISOString().slice(0, 10);
+    return tanggalLokal(d);
   }
 
   async function load(force = false) {
@@ -251,6 +252,7 @@
         tipe_penggajian: fTipePenggajian,
         gaji_pokok: Number(fGajiPokok) || 0,
       });
+      karyawanCache.invalidate();
       openTambah = false;
       showSuccess(`Akun "${fNama.trim()}" berhasil dibuat.`);
       await load(true);
@@ -283,6 +285,7 @@
         tipe_penggajian: eTipePenggajian,
         gaji_pokok: Number(eGajiPokok) || 0,
       });
+      karyawanCache.invalidate();
       openEdit = false;
       showSuccess("Data karyawan berhasil diperbarui.");
       await load(true);
@@ -298,6 +301,7 @@
     saving = true;
     try {
       await hapusAkunKaryawan(selectedKaryawan.uid);
+      karyawanCache.invalidate();
       openHapus = false;
       showSuccess(`Akun "${selectedKaryawan.name}" berhasil dihapus.`);
       await load(true);
@@ -469,7 +473,7 @@
       </Select.Root>
     </div>
 
-    <Button variant="outline" size="sm" onclick={() => load()} class="ml-auto">
+    <Button variant="outline" size="sm" onclick={() => load(true)} class="ml-auto">
       <svg
         class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}"
         xmlns="http://www.w3.org/2000/svg"
@@ -552,7 +556,7 @@
         {/if}
       </div>
     {:else}
-      <Table.Root class="table-fixed">
+      <Table.Root class="min-w-[900px] table-fixed">
         <Table.Header>
           <Table.Row class="bg-gray-50 hover:bg-gray-50">
             <Table.Head class="w-[30%]">Karyawan</Table.Head>

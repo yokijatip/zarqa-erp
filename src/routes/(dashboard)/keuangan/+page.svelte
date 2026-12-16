@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { page } from "$app/stores";
   import { currentUser, userRole } from "$lib/stores/auth.store";
@@ -220,7 +221,7 @@
 
   let fTipe = $state<TipeTransaksiKeuangan>("pengeluaran");
   let fKategori = $state<KategoriTransaksiKeuangan>("operasional");
-  let fTanggal = $state(new Date().toISOString().slice(0, 10));
+  let fTanggal = $state(tanggalLokal());
   let fNominal = $state("");
   let fDeskripsi = $state("");
   let fMetode = $state<(typeof METODE_PEMBAYARAN)[number]>("transfer");
@@ -229,12 +230,12 @@
 
   let aNama = $state("");
   let aKategori = $state<KategoriAset>("komputer");
-  let aTanggal = $state(new Date().toISOString().slice(0, 10));
+  let aTanggal = $state(tanggalLokal());
   let aJumlah = $state("1");
   let aHargaSatuan = $state("");
   let aMasaManfaat = $state(String(DEFAULT_MASA_MANFAAT_BULAN.komputer));
   let aNilaiResidu = $state("0");
-  let aTanggalMulaiPenyusutan = $state(new Date().toISOString().slice(0, 10));
+  let aTanggalMulaiPenyusutan = $state(tanggalLokal());
   let aLokasi = $state("");
   let aSupplier = $state("");
   let aMetode = $state<(typeof METODE_PEMBAYARAN)[number]>("transfer");
@@ -243,12 +244,12 @@
   let aCatatan = $state("");
   let aCatatPengeluaran = $state(true);
 
-  let sTanggal = $state(new Date().toISOString().slice(0, 10));
+  let sTanggal = $state(tanggalLokal());
   let sSaldoKas = $state("");
   let sModalAwal = $state("0");
   let sCatatan = $state("");
 
-  let cTanggalTutup = $state(new Date().toISOString().slice(0, 10));
+  let cTanggalTutup = $state(tanggalLokal());
   let cPembagianLaba = $state("0");
   let cCatatan = $state("");
   let closeError = $state<string | null>(null);
@@ -557,8 +558,15 @@
   const closingYear = $derived(closingDate?.getFullYear() ?? 0);
   const closingRange = $derived.by<DateRange>(() => {
     if (!closingDate || !closingYear) return null;
+    // Sisa hari setelah tutup buku sebelumnya (tutup di tengah tahun) ikut dihitung.
+    const sebelumnya = tutupBukuList
+      .filter((book) => book.tahun < closingYear)
+      .sort((a, b) => b.tahun - a.tahun)[0];
+    const tutupLalu = sebelumnya ? toDate(sebelumnya.tanggal_tutup) : null;
     return {
-      start: new Date(closingYear, 0, 1, 0, 0, 0, 0),
+      start: tutupLalu
+        ? new Date(tutupLalu.getFullYear(), tutupLalu.getMonth(), tutupLalu.getDate() + 1)
+        : new Date(closingYear, 0, 1, 0, 0, 0, 0),
       end: closingDate,
     };
   });
@@ -567,26 +575,31 @@
     karyawanList.filter((karyawan) => karyawan.role !== "owner" && (karyawan.status_kerja ?? "aktif") === "aktif"),
   );
 
+  // Kas tutup buku memakai rumus yang sama dengan ringkasan, supaya pergerakan
+  // antara saldo awal dan awal periode tutup buku tidak hilang.
+  const kasTutup = $derived(hitungKas(allLines, closingRange, konteksKas));
+
   const closingOpening = $derived.by(() => {
     const previous = tutupBukuList
       .filter((book) => book.tahun < closingYear)
       .sort((a, b) => b.tahun - a.tahun)[0];
-    if (previous) {
-      return {
-        saldoKas: previous.saldo_awal_tahun_berikutnya?.saldo_kas ?? previous.saldo_kas_akhir ?? 0,
-        modalAwal: previous.saldo_awal_tahun_berikutnya?.modal_awal ?? 0,
-        sumber: `Tutup buku ${previous.tahun}`,
-      };
-    }
     const cutover = saldoAwal?.tanggal ? toDate(saldoAwal.tanggal) : null;
-    if (saldoAwal && cutover && closingDate && cutover <= closingDate) {
-      return {
-        saldoKas: saldoAwal.saldo_kas,
-        modalAwal: saldoAwal.modal_awal,
-        sumber: "Saldo awal migrasi",
-      };
-    }
-    return { saldoKas: 0, modalAwal: 0, sumber: "Belum ada saldo pembuka" };
+    const pakaiSaldoAwal = Boolean(cutover && closingDate && cutover <= closingDate);
+    return {
+      saldoKas: kasTutup.saldoAwal,
+      modalAwal: previous
+        ? previous.saldo_awal_tahun_berikutnya?.modal_awal ?? 0
+        : pakaiSaldoAwal
+          ? saldoAwal!.modal_awal
+          : 0,
+      sumber: previous
+        ? `Tutup buku ${previous.tahun}`
+        : pakaiSaldoAwal
+          ? "Saldo awal migrasi"
+          : kasTutup.saldoAwal
+            ? "Transaksi sebelum periode"
+            : "Belum ada saldo pembuka",
+    };
   });
 
   const closingLines = $derived.by(() => {
@@ -622,13 +635,9 @@
       ? asetList.reduce((sum, aset) => sum + hitungPenyusutanPeriode(aset, closingRange), 0)
       : 0;
     const labaBersih = penjualan + pemasukanManual - hpp - bebanOperasional - regularPayroll - penyusutan;
-    const kasMasuk = closingLines
-      .filter((line) => line.source === "penjualan" || (line.source === "manual" && line.tipe === "pemasukan"))
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const kasKeluar = closingLines
-      .filter((line) => line.source === "gaji" || (line.source === "manual" && line.tipe === "pengeluaran"))
-      .reduce((sum, line) => sum + line.nominal, 0);
-    const saldoKasSebelumPembagian = closingOpening.saldoKas + kasMasuk - kasKeluar;
+    const kasMasuk = kasTutup.masuk;
+    const kasKeluar = kasTutup.keluar;
+    const saldoKasSebelumPembagian = kasTutup.saldoAkhir;
     const pembagianLaba = Math.max(0, Number(cPembagianLaba) || 0);
     return {
       penjualan,
@@ -853,7 +862,7 @@
     editing = null;
     fTipe = tipe;
     fKategori = tipe === "pemasukan" ? "lainnya" : "operasional";
-    fTanggal = new Date().toISOString().slice(0, 10);
+    fTanggal = tanggalLokal();
     fNominal = "";
     fDeskripsi = "";
     fMetode = "transfer";
@@ -863,6 +872,7 @@
 
   function openTambah(tipe: TipeTransaksiKeuangan) {
     resetForm(tipe);
+    errorMsg = null;
     openForm = true;
   }
 
@@ -870,12 +880,13 @@
     editing = trx;
     fTipe = trx.tipe;
     fKategori = trx.kategori;
-    fTanggal = toDate(trx.tanggal)?.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
+    fTanggal = (toDate(trx.tanggal) ? tanggalLokal(toDate(trx.tanggal)!) : null) ?? tanggalLokal();
     fNominal = String(trx.nominal);
     fDeskripsi = trx.deskripsi;
     fMetode = trx.metode ?? "transfer";
     fReferensi = trx.referensi ?? "";
     fCatatan = trx.catatan ?? "";
+    errorMsg = null;
     openForm = true;
   }
 
@@ -883,12 +894,12 @@
     editingAset = null;
     aNama = "";
     aKategori = "komputer";
-    aTanggal = new Date().toISOString().slice(0, 10);
+    aTanggal = tanggalLokal();
     aJumlah = "1";
     aHargaSatuan = "";
     aMasaManfaat = String(DEFAULT_MASA_MANFAAT_BULAN.komputer);
     aNilaiResidu = "0";
-    aTanggalMulaiPenyusutan = new Date().toISOString().slice(0, 10);
+    aTanggalMulaiPenyusutan = tanggalLokal();
     aLokasi = "";
     aSupplier = "";
     aMetode = "transfer";
@@ -900,6 +911,7 @@
 
   function openTambahAset() {
     resetAsetForm();
+    errorMsg = null;
     openAsetForm = true;
   }
 
@@ -907,12 +919,12 @@
     editingAset = aset;
     aNama = aset.nama_aset;
     aKategori = aset.kategori;
-    aTanggal = toDate(aset.tanggal_beli)?.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
+    aTanggal = (toDate(aset.tanggal_beli) ? tanggalLokal(toDate(aset.tanggal_beli)!) : null) ?? tanggalLokal();
     aJumlah = String(aset.jumlah ?? 1);
     aHargaSatuan = String(aset.harga_satuan ?? 0);
     aMasaManfaat = String(aset.masa_manfaat_bulan ?? DEFAULT_MASA_MANFAAT_BULAN[aset.kategori] ?? DEFAULT_MASA_MANFAAT_BULAN.lainnya);
     aNilaiResidu = String(aset.nilai_residu ?? 0);
-    aTanggalMulaiPenyusutan = toDate(aset.tanggal_mulai_penyusutan)?.toISOString().slice(0, 10) ?? aTanggal;
+    aTanggalMulaiPenyusutan = (toDate(aset.tanggal_mulai_penyusutan) ? tanggalLokal(toDate(aset.tanggal_mulai_penyusutan)!) : null) ?? aTanggal;
     aLokasi = aset.lokasi ?? "";
     aSupplier = aset.supplier ?? "";
     aMetode = aset.metode_pembayaran ?? "transfer";
@@ -920,13 +932,14 @@
     aKondisi = aset.kondisi;
     aCatatan = aset.catatan ?? "";
     aCatatPengeluaran = false;
+    errorMsg = null;
     openAsetForm = true;
   }
 
   function resetSaldoAwalForm() {
     sTanggal = saldoAwal?.tanggal
-      ? toDate(saldoAwal.tanggal)?.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10)
-      : new Date().toISOString().slice(0, 10);
+      ? (toDate(saldoAwal.tanggal) ? tanggalLokal(toDate(saldoAwal.tanggal)!) : null) ?? tanggalLokal()
+      : tanggalLokal();
     sSaldoKas = saldoAwal ? String(saldoAwal.saldo_kas) : "";
     sModalAwal = saldoAwal ? String(saldoAwal.modal_awal) : "0";
     sCatatan = saldoAwal?.catatan ?? "";
@@ -1108,8 +1121,11 @@
     }
   }
 
+  let openKonfirmasiTutup = $state(false);
+
   async function submitTutupBuku() {
     if (!canSubmitTutupBuku || !$currentUser || !closingDate || !closingRange) return;
+    openKonfirmasiTutup = false;
     saving = true;
     closeError = null;
     errorMsg = null;
@@ -1159,6 +1175,7 @@
     try {
       await deleteSaldoAwalKeuangan(saldoAwal.id);
       saldoAwal = null;
+      invalidateKeuanganCaches();
       resetSaldoAwalForm();
       showSuccess("Saldo awal dihapus.");
     } catch (error) {
@@ -1226,7 +1243,7 @@
         styles: { ...temaTabel().styles, fontSize: 8, cellPadding: 2 },
       });
       footerHalaman(doc);
-      doc.save(`laporan-keuangan-${new Date().toISOString().slice(0, 10)}.pdf`);
+      doc.save(`laporan-keuangan-${tanggalLokal()}.pdf`);
     } finally {
       exporting = false;
     }
@@ -1560,7 +1577,7 @@
         <div class="flex items-center justify-between gap-3">
           <div>
             <p class="text-base font-semibold">Estimasi gaji reguler belum dibayar</p>
-            <p class="text-xs text-gray-400">{regularSalaryRows.length} karyawan aktif{reportDateRange ? "" : " — pilih periode untuk melihat estimasi"}</p>
+            <p class="text-xs text-gray-400">{reportDateRange ? `${regularSalaryRows.length} karyawan aktif` : "Pilih periode untuk melihat estimasi"}</p>
           </div>
           <p class="whitespace-nowrap font-bold text-[var(--zq-soga)]">{rupiah(summary.gajiRegulerEstimasi)}</p>
         </div>
@@ -1818,7 +1835,7 @@
                       Otomatis barang keluar · HPP {rupiah(line.hpp ?? 0)} · laba kotor {rupiah(line.labaKotor ?? 0)}
                     </p>
                     <p class="text-xs text-gray-400">Kanal {line.kanal ?? line.deskripsi} · bruto {rupiah(line.nilaiBruto ?? line.nominal)} · admin {rupiah(line.biayaAdmin ?? 0)} · kas masuk bersih {rupiah(line.nominal)}</p>
-                  {:else if line.referensi}
+                  {:else if line.referensi && !/^(stok_kain|stok_hijab|tutup_buku):|^[A-Za-z0-9]{20}$/.test(line.referensi)}
                     <p class="text-xs text-gray-400">Ref: {line.referensi}</p>
                   {/if}
                 </div>
@@ -1994,8 +2011,8 @@
         <div class="grid gap-4 md:grid-cols-3">
           <div>
             <label for="tutup-buku-tanggal" class="mb-1.5 block text-xs font-medium text-gray-600">Tanggal tutup</label>
-            <Input id="tutup-buku-tanggal" type="date" bind:value={cTanggalTutup} max={new Date().toISOString().slice(0, 10)} disabled={!canCloseBooks || closingAlreadySaved} />
-            <p class="mt-1 text-[11px] text-gray-400">Periode dihitung dari 1 Januari sampai tanggal ini.</p>
+            <Input id="tutup-buku-tanggal" type="date" bind:value={cTanggalTutup} max={tanggalLokal()} disabled={!canCloseBooks} />
+            <p class="mt-1 text-[11px] text-gray-400">Periode dihitung sejak 1 Januari atau tutup buku sebelumnya. Gaji dan barang keluar sampai tanggal ini akan terkunci.</p>
           </div>
           <div>
             <label for="tutup-buku-pembagian" class="mb-1.5 block text-xs font-medium text-gray-600">Total pembagian laba</label>
@@ -2061,7 +2078,7 @@
           <div class="rounded-lg border border-green-100 bg-green-50 px-4 py-3 text-xs leading-relaxed text-green-800">
             Tahun {closingYear} sudah ditutup. Pilih tanggal pada tahun lain untuk membuat tutup buku baru.
           </div>
-        {:else if closingDate && closingDate > new Date()}
+        {:else if closingDate && closingDate > akhirHariIni()}
           <div class="rounded-lg border border-yellow-100 bg-yellow-50 px-4 py-3 text-xs leading-relaxed text-yellow-800">
             Tanggal tutup tidak boleh melewati hari ini.
           </div>
@@ -2085,7 +2102,7 @@
         </div>
 
         <div class="flex justify-end">
-          <Button onclick={submitTutupBuku} disabled={saving || !canSubmitTutupBuku}>
+          <Button onclick={() => (openKonfirmasiTutup = true)} disabled={saving || !canSubmitTutupBuku}>
             <BanknoteIcon class="h-4 w-4" />
             {saving ? "Menyimpan..." : `Tutup Buku ${closingYear}`}
           </Button>
@@ -2330,6 +2347,21 @@
 </div>
 {/if}
 
+<Dialog.Root bind:open={openKonfirmasiTutup}>
+  <Dialog.Content class="max-w-md">
+    <Dialog.Header>
+      <Dialog.Title>Tutup buku {closingYear}?</Dialog.Title>
+      <Dialog.Description>
+        Transaksi, gaji, dan barang keluar sampai {closingDate?.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })} akan terkunci. Tindakan ini tidak dapat dibatalkan.
+      </Dialog.Description>
+    </Dialog.Header>
+    <Dialog.Footer>
+      <Button variant="outline" onclick={() => (openKonfirmasiTutup = false)}>Batal</Button>
+      <Button onclick={submitTutupBuku}>Ya, tutup buku</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
+
 <Dialog.Root bind:open={openForm}>
   <Dialog.Content class="max-w-lg">
     <Dialog.Header>
@@ -2436,6 +2468,9 @@
       </div>
     </div>
 
+    {#if errorMsg}
+      <p class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{errorMsg}</p>
+    {/if}
     <Dialog.Footer class="gap-2">
       <Button variant="outline" onclick={() => (openForm = false)}>Batal</Button>
       <Button onclick={submitTransaksi} disabled={saving || !canSubmit}>
@@ -2586,6 +2621,9 @@
       {/if}
     </div>
 
+    {#if errorMsg}
+      <p class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{errorMsg}</p>
+    {/if}
     <Dialog.Footer class="gap-2">
       <Button variant="outline" onclick={() => (openAsetForm = false)}>Batal</Button>
       <Button onclick={submitAset} disabled={saving || !canSubmitAset}>

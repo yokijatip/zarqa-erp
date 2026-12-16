@@ -46,7 +46,8 @@
           errorMsg = "Akun ini telah dinonaktifkan.";
           break;
         default:
-          errorMsg = "Terjadi kesalahan. Silakan coba lagi.";
+          // Tanpa `code` berarti penolakan dari aplikasi sendiri, pesannya sudah siap tampil.
+          errorMsg = !err.code && err.message ? err.message : "Terjadi kesalahan. Silakan coba lagi.";
       }
     } finally {
       loading = false;

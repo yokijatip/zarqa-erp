@@ -32,7 +32,9 @@
       case 'CUTTING_IN_PROGRESS': return 'cutting';
       case 'CUTTING_DONE':
         // Hasil cutting asli sudah ada di stok potongan: bukan pekerjaan berjalan.
-        return batch.dari_potongan || batch.jenis_produk === 'hijab' ? 'antre_jahit' : null;
+        return batch.dari_potongan || (batch.jenis_produk === 'hijab' && !batch.stok_potongan_synced)
+          ? 'antre_jahit'
+          : null;
       case 'JAHIT_IN_PROGRESS':
       case 'JAHIT_DONE': return 'jahit';
       default: return null;

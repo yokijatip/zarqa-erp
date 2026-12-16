@@ -29,6 +29,8 @@ function normalizeModel(model: ModelHijab): ModelHijab {
         .filter(([, price]) => price > 0),
     ),
     harga_produksi: Number(model.harga_produksi) || 0,
+    tarif_cutting: Number(model.tarif_cutting) || 0,
+    tarif_jahit: Number(model.tarif_jahit) || 0,
     tarif_steam: Number(model.tarif_steam) || 0,
     aktif: model.aktif !== false,
   };
@@ -84,6 +86,8 @@ export async function addModelHijab(data: ModelHijabInput): Promise<string> {
         .filter(([, price]) => price > 0),
     ),
     harga_produksi: Math.max(0, Number(data.harga_produksi) || 0),
+    tarif_cutting: Math.max(0, Number(data.tarif_cutting) || 0),
+    tarif_jahit: Math.max(0, Number(data.tarif_jahit) || 0),
     tarif_steam: Math.max(0, Number(data.tarif_steam) || 0),
     aktif: true,
     createdAt: serverTimestamp(),
@@ -108,6 +112,8 @@ export async function updateModelHijab(id: string, data: Partial<ModelHijabInput
     );
   }
   if (data.harga_produksi !== undefined) payload.harga_produksi = Math.max(0, Number(data.harga_produksi) || 0);
+  if (data.tarif_cutting !== undefined) payload.tarif_cutting = Math.max(0, Number(data.tarif_cutting) || 0);
+  if (data.tarif_jahit !== undefined) payload.tarif_jahit = Math.max(0, Number(data.tarif_jahit) || 0);
   if (data.tarif_steam !== undefined) payload.tarif_steam = Math.max(0, Number(data.tarif_steam) || 0);
   await updateDoc(doc(db, COL, id), payload);
 }

@@ -95,7 +95,7 @@
                 isActive={$page.url.pathname === item.url}
                 tooltipContent={item.title}
                 class="flex-1 {isGroupActive(item) && !item.comingSoon
-                  ? 'font-medium text-foreground'
+                  ? 'font-medium text-sidebar-accent-foreground'
                   : ''}"
               >
                 {#snippet child({ props })}
@@ -121,7 +121,7 @@
                 {#snippet child({ props })}
                   <button
                     {...props}
-                    class="nav-slide flex h-8 w-8 items-center justify-center rounded-md shrink-0 text-muted-foreground"
+                    class="nav-slide flex h-8 w-8 items-center justify-center rounded-md shrink-0 text-sidebar-foreground/70"
                   >
                     <ChevronRightIcon
                       class="h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90"

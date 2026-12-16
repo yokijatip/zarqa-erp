@@ -2,7 +2,7 @@
 import {
   collection, doc, getDoc, getDocs, updateDoc,
   deleteDoc, setDoc, serverTimestamp, query, orderBy,
-  Timestamp, deleteField,
+  Timestamp, deleteField, where,
 } from 'firebase/firestore';
 import { PUBLIC_FIREBASE_API_KEY } from '$env/static/public';
 import { db } from './config';
@@ -89,9 +89,20 @@ function employeeMetadata(data: Partial<CreateAkunInput>): Record<string, unknow
   return result;
 }
 
+async function pastikanKodeUnik(kode: string | undefined, kecualiUid?: string): Promise<void> {
+  const nilai = optionalText(kode);
+  if (!nilai) return;
+  const snap = await getDocs(query(collection(db, COL), where('kode_karyawan', '==', nilai)));
+  const pemilik = snap.docs.find((d) => d.id !== kecualiUid);
+  if (pemilik) throw new Error(`Kode karyawan "${nilai}" sudah dipakai ${pemilik.data().name}.`);
+}
+
 // Buat akun Firebase Auth + profil Firestore
 // Pakai REST API agar tidak logout user saat ini
 export async function createAkunKaryawan(data: CreateAkunInput): Promise<string> {
+  // Dicek sebelum akun Auth dibuat supaya tidak tertinggal akun tanpa profil.
+  await pastikanKodeUnik(data.kode_karyawan);
+
   // 1. Buat Firebase Auth account via REST API
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${PUBLIC_FIREBASE_API_KEY}`,
@@ -196,6 +207,7 @@ export interface UpdateKaryawanInput {
 }
 
 export async function updateKaryawan(uid: string, data: UpdateKaryawanInput): Promise<void> {
+  await pastikanKodeUnik(data.kode_karyawan, uid);
   const updateData: Record<string, unknown> = {
     ...(data.name !== undefined ? { name: data.name } : {}),
     ...(data.role !== undefined ? { role: data.role } : {}),

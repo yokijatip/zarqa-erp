@@ -1,6 +1,7 @@
 // src/lib/stores/auth.store.ts
 import { writable, derived } from 'svelte/store';
-import { onAuthChange, getUserProfile } from '$lib/firebase/auth';
+import { onAuthChange, getUserProfile, logout } from '$lib/firebase/auth';
+import { alasanAksesDitolak } from '$lib/akses-akun';
 import type { UserProfile, UserRole } from '$lib/types';
 
 // Store utama user
@@ -72,6 +73,12 @@ export function initAuthListener() {
     try {
       if (firebaseUser) {
         const profile = await getUserProfile(firebaseUser.uid);
+        // Sesi lama juga diputus bila akunnya kemudian dinonaktifkan atau expired.
+        if (profile && alasanAksesDitolak(profile)) {
+          currentUser.set(null);
+          await logout();
+          return;
+        }
         currentUser.set(profile);
       } else {
         currentUser.set(null);

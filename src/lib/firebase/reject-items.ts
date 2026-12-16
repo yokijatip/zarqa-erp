@@ -1,4 +1,5 @@
 // src/lib/firebase/reject-items.ts
+import { appendSumberProduksiLot } from './barang-jadi';
 import {
   collection, doc, getDocs, getDoc,
   serverTimestamp, runTransaction,
@@ -24,20 +25,6 @@ function warnaDocKey(namaWarna: string): string {
 function buildBarangJadiDocId(modelId: string, ukuran: string, namaWarna?: string): string {
   if (!namaWarna) return `${modelId}__${ukuran}`;
   return `${modelId}__${ukuran}__${warnaDocKey(namaWarna)}`;
-}
-
-function appendSumberProduksiLot(existing: SumberProduksi[], lot: SumberProduksi): SumberProduksi[] {
-  const list = [...existing];
-  const last = list[list.length - 1];
-  if (last?.batch_id === lot.batch_id) {
-    list[list.length - 1] = {
-      ...last,
-      jumlah_pcs: (last.jumlah_pcs ?? 0) + lot.jumlah_pcs,
-    };
-    return list;
-  }
-  list.push(lot);
-  return list;
 }
 
 function normalizeRejectItem(id: string, value: Record<string, unknown>): RejectItem {
@@ -84,9 +71,10 @@ export function createRejectItemsInTransaction(
     nama: string;
     catatan?: string;
     attribusi?: RejectAttribusi;
+    hijab?: { model_hijab_id: string; stok_hijab_id: string; warna_id?: string };
   },
 ): void {
-  const { batchId, modelId, namaModel, namaWarna, kodeHexWarna, asalProses, detailReject, uid, nama, catatan, attribusi } = params;
+  const { hijab, batchId, modelId, namaModel, namaWarna, kodeHexWarna, asalProses, detailReject, uid, nama, catatan, attribusi } = params;
 
   for (const item of detailReject) {
     if (item.jumlah_pcs <= 0) continue;
@@ -98,6 +86,7 @@ export function createRejectItemsInTransaction(
       ...(namaWarna ? { nama_warna: namaWarna } : {}),
       ...(kodeHexWarna ? { kode_hex_warna: kodeHexWarna } : {}),
       ukuran: canonicalUkuran(item.ukuran),
+      ...(hijab ? { jenis_produk: 'hijab', ...hijab } : {}),
       jumlah: item.jumlah_pcs,
       jumlah_diperbaiki: 0,
       jumlah_gagal: 0,
@@ -190,6 +179,7 @@ export async function resolveRejectItem(
   // Query hanya dipakai untuk menemukan pool stok lama (termasuk alias ukuran).
   // Dokumen terpilih tetap dibaca ulang melalui transaction.get di bawah.
   let stokRef: ReturnType<typeof doc> | null = null;
+  let stokHijabRef: ReturnType<typeof doc> | null = null;
   if (aksi === 'diperbaiki') {
     const initialRejectSnap = await getDoc(rejectRef);
     if (!initialRejectSnap.exists()) throw new Error('Reject item tidak ditemukan');
@@ -207,10 +197,14 @@ export async function resolveRejectItem(
           where('model_id', '==', initialReject.model_id),
           where('ukuran', 'in', ukuranAliases(ukuran)),
         );
-    const stokQuerySnap = await getDocs(stokQuery);
-    stokRef = stokQuerySnap.empty
-      ? doc(db, COL_JADI, buildBarangJadiDocId(initialReject.model_id, ukuran, initialReject.nama_warna))
-      : pilihDokumenStok(stokQuerySnap.docs).ref;
+    if (initialReject.jenis_produk === 'hijab') {
+      stokHijabRef = doc(db, 'stok_hijab', initialReject.stok_hijab_id!);
+    } else {
+      const stokQuerySnap = await getDocs(stokQuery);
+      stokRef = stokQuerySnap.empty
+        ? doc(db, COL_JADI, buildBarangJadiDocId(initialReject.model_id, ukuran, initialReject.nama_warna))
+        : pilihDokumenStok(stokQuerySnap.docs).ref;
+    }
   }
 
   await runTransaction(db, async (transaction) => {
@@ -248,6 +242,8 @@ export async function resolveRejectItem(
     const stokSnap = stokRef ? await transaction.get(stokRef) : null;
     const ukuran = canonicalUkuran(reject.ukuran);
 
+    const hijabSnap = stokHijabRef ? await transaction.get(stokHijabRef) : null;
+
     transaction.update(rejectRef, rejectUpdate);
 
     transaction.set(resolusiRef, {
@@ -258,6 +254,36 @@ export async function resolveRejectItem(
       dicatat_oleh_nama: meta.nama,
       timestamp: serverTimestamp(),
     });
+
+    // Hijab yang diperbaiki kembali ke Stok Hijab, bukan barang jadi.
+    if (aksi === 'diperbaiki' && stokHijabRef && hijabSnap) {
+      const lama = hijabSnap.data();
+      const sebelum = Number(lama?.stok_tersedia ?? 0);
+      const payload = {
+        model_hijab_id: reject.model_hijab_id,
+        nama_hijab: reject.nama_model,
+        ...(reject.warna_id ? { warna_id: reject.warna_id } : {}),
+        ...(reject.nama_warna ? { nama_warna: reject.nama_warna } : {}),
+        ...(reject.kode_hex_warna ? { kode_hex_warna: reject.kode_hex_warna } : {}),
+        satuan: 'pcs',
+        stok_tersedia: sebelum + jumlah,
+        total_masuk: Number(lama?.total_masuk ?? 0) + jumlah,
+        total_keluar: Number(lama?.total_keluar ?? 0),
+        updatedAt: serverTimestamp(),
+      };
+      if (hijabSnap.exists()) transaction.update(stokHijabRef, payload);
+      else transaction.set(stokHijabRef, payload);
+      transaction.set(doc(collection(db, 'stok_hijab', stokHijabRef.id, 'riwayat')), {
+        tipe: 'reject_diperbaiki',
+        jumlah,
+        stok_sebelum: sebelum,
+        stok_sesudah: sebelum + jumlah,
+        ...(resolvedBatchId ? { batch_id: resolvedBatchId } : {}),
+        catatan: meta.catatan ?? 'Reject hijab diperbaiki',
+        timestamp: serverTimestamp(),
+      });
+      return;
+    }
 
     if (aksi !== 'diperbaiki' || !stokRef || !stokSnap) return;
 
@@ -311,7 +337,7 @@ export async function resolveRejectItem(
       jumlah,
       stok_sebelum: stokSebelum,
       stok_sesudah: stokSesudah,
-      catatan: meta.catatan ?? `Reject diperbaiki dari proses ${reject.asal_proses}`,
+      catatan: meta.catatan ?? `Reject diperbaiki dari proses ${String(reject.asal_proses).split('_')[0].toLowerCase()}`,
       ...(resolvedBatchId ? { batch_id: resolvedBatchId } : {}),
       dicatat_oleh_uid: meta.uid,
       dicatat_oleh_nama: meta.nama,

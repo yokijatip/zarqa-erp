@@ -14,6 +14,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { batasTutupBuku } from '$lib/finance/ledger';
 import { db } from './config';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type {
@@ -171,17 +172,18 @@ const SEMUA_KATEGORI: Record<TipeTransaksiKeuangan, string[]> = {
   pengeluaran: Object.keys(KATEGORI_PENGELUARAN),
 };
 
-/** Tahun pembukuan yang sudah ditutup tidak boleh diubah lagi. */
+/** Data bertanggal sampai tanggal tutup buku tidak boleh ditambah atau diubah lagi. */
 export async function pastikanPeriodeTerbuka(tanggal: Date | Timestamp | undefined | null): Promise<void> {
   const date = asDate(tanggal ?? undefined);
   if (!date) return;
-  const tahun = date.getFullYear();
   const snap = await getDocs(
-    query(collection(db, COL_TUTUP_BUKU), where('tahun', '>=', tahun), limit(1)),
+    query(collection(db, COL_TUTUP_BUKU), where('tahun', '>=', date.getFullYear())),
   );
-  if (!snap.empty) {
+  const batas = batasTutupBuku(snap.docs.map((item) => asDate(item.data().tanggal_tutup)));
+  if (batas && date <= batas) {
+    const label = batas.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
     throw new Error(
-      `Pembukuan tahun ${tahun} sudah ditutup. Transaksi di periode itu tidak dapat ditambah, diubah, atau dihapus.`,
+      `Pembukuan sampai ${label} sudah ditutup. Data bertanggal itu atau sebelumnya tidak dapat ditambah, diubah, atau dihapus.`,
     );
   }
 }
@@ -610,18 +612,18 @@ export async function updateAsetPerusahaan(
   payload.total_harga = totalHarga;
 
   await runTransaction(db, async (transaction) => {
+    // Firestore mewajibkan semua baca sebelum tulis di dalam transaksi.
+    const transaksiSnap = transaksiTerkait && kasBerubah
+      ? await transaction.get(doc(db, COL, transaksiTerkait))
+      : null;
     transaction.update(asetRef, payload);
-    if (transaksiTerkait && kasBerubah) {
-      const transaksiRef = doc(db, COL, transaksiTerkait);
-      const transaksiSnap = await transaction.get(transaksiRef);
-      if (transaksiSnap.exists()) {
-        transaction.update(transaksiRef, {
-          nominal: totalHarga,
-          tanggal: toTimestamp(tanggalBeli),
-          deskripsi: `Pembelian aset: ${namaAset}`,
-          updatedAt: serverTimestamp(),
-        });
-      }
+    if (transaksiSnap?.exists()) {
+      transaction.update(transaksiSnap.ref, {
+        nominal: totalHarga,
+        tanggal: toTimestamp(tanggalBeli),
+        deskripsi: `Pembelian aset: ${namaAset}`,
+        updatedAt: serverTimestamp(),
+      });
     }
   });
 }

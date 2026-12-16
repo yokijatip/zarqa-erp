@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
@@ -7,10 +8,11 @@
     getRiwayatBarangKeluarPage,
     batalBarangKeluar,
     batalItemBarangKeluar,
+    returBarangKeluarItem,
     prosesPendingBarangKeluar,
   } from "$lib/firebase/barang-jadi";
   import type { FirestoreCursor } from "$lib/firebase/pagination";
-  import { barangJadiCache, modelBajuCache, modelHijabCache, stokHijabCache, invalidateStokKeluar } from "$lib/stores/data-cache.svelte";
+  import { barangJadiCache, modelBajuCache, modelHijabCache, stokHijabCache, invalidateStokKeluar, invalidateStokProduksi } from "$lib/stores/data-cache.svelte";
   import { currentUser, userRole } from "$lib/stores/auth.store";
   import { getKanalPenjualan } from "$lib/firebase/penjualan";
   import {
@@ -109,6 +111,8 @@
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
     invalidateStokKeluar();
+    invalidateStokProduksi();
+    invalidateStokKeluar();
     stokHijabCache.invalidate();
     await load(true);
     detailTarget = riwayat.find((item) => item.id === detailTarget?.id) ?? detailTarget;
@@ -119,12 +123,31 @@
     );
   }
 
+  async function submitReturItem(itemIndex: number, detail: { ukuran: string; jumlah_pcs: number }[]) {
+    if (!detailTarget || !$currentUser) return;
+    const result = await returBarangKeluarItem(detailTarget.id, itemIndex, detail, {
+      uid: $currentUser.uid,
+      nama: $currentUser.name || $currentUser.email || $currentUser.uid,
+    });
+    invalidateStokKeluar();
+    invalidateStokProduksi();
+    stokHijabCache.invalidate();
+    await load(true);
+    detailTarget = result.deleted
+      ? null
+      : riwayat.find((item) => item.id === detailTarget?.id) ?? detailTarget;
+    if (result.deleted) detailDialogOpen = false;
+    showSuccess("Retur disimpan, stok dikembalikan.");
+  }
+
   async function submitBatalItem(itemIndex: number) {
     if (!detailTarget || !$currentUser) return;
     const result = await batalItemBarangKeluar(detailTarget.id, itemIndex, {
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
     });
+    invalidateStokKeluar();
+    invalidateStokProduksi();
     invalidateStokKeluar();
     stokHijabCache.invalidate();
     await load(true);
@@ -153,6 +176,8 @@
         uid: $currentUser.uid,
         nama: $currentUser.name || $currentUser.email || $currentUser.uid,
       });
+      invalidateStokKeluar();
+      invalidateStokProduksi();
       invalidateStokKeluar();
       stokHijabCache.invalidate();
       await load(true);
@@ -584,7 +609,7 @@
 
       footerHalaman(doc);
 
-      const tanggal = new Date().toISOString().slice(0, 10);
+      const tanggal = tanggalLokal();
       doc.save(`rekap-barang-keluar-${tanggal}.pdf`);
     } catch (e) {
       console.error("Gagal membuat PDF rekap:", e);
@@ -924,6 +949,8 @@
         },
         $currentUser.uid,
       );
+      invalidateStokKeluar();
+      invalidateStokProduksi();
       stokHijabCache.invalidate();
       await load(true);
       openCatat = false;
@@ -1072,6 +1099,8 @@
           },
           $currentUser.uid,
         );
+        invalidateStokKeluar();
+        invalidateStokProduksi();
       }
       invalidateStokKeluar();
       stokHijabCache.invalidate();
@@ -1243,9 +1272,9 @@
   class="mb-5 overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
 >
   <div
-    class="flex items-center justify-between border-b border-gray-100 px-5 py-3"
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-5 py-3"
   >
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <ClipboardListIcon class="h-4 w-4 text-gray-400" />
       <h2 class="text-sm font-semibold text-gray-800">
         Rekap Pengiriman per Tujuan
@@ -1277,20 +1306,20 @@
     <div class="divide-y divide-gray-50">
       {#each rekapPerTujuan as r (r.tujuan)}
         <div class="flex items-center gap-4 px-5 py-3">
-          <p class="w-36 shrink-0 truncate text-sm font-medium text-gray-700">
+          <p class="min-w-0 flex-1 truncate text-sm font-medium text-gray-700 sm:w-36 sm:flex-none">
             {r.tujuan}
           </p>
-          <div class="h-2 flex-1 overflow-hidden rounded-full bg-gray-100">
+          <div class="hidden h-2 flex-1 overflow-hidden rounded-full bg-gray-100 sm:block">
             <div
               class="h-full rounded-full bg-green-500"
               style="width: {(r.totalPcs / rekapMaxPcs) * 100}%"
             ></div>
           </div>
-          <p class="w-20 shrink-0 text-right text-xs text-gray-400">
+          <p class="w-14 shrink-0 text-right text-xs text-gray-400 sm:w-20">
             {r.jumlahPengiriman} kirim
           </p>
           <p
-            class="w-20 shrink-0 text-right text-sm font-semibold text-gray-800"
+            class="w-16 shrink-0 text-right text-sm font-semibold text-gray-800 sm:w-20"
           >
             {r.totalPcs.toLocaleString("id-ID")} pcs
           </p>
@@ -2101,4 +2130,5 @@
   modelList={modelList}
   onResolvePending={submitProsesPending}
   onCancelItem={submitBatalItem}
+  onReturItem={submitReturItem}
 />

@@ -263,7 +263,7 @@
   {:else}
     <StatCard title="Jenis Tersedia" value={totalJenis} icon={ScissorsIcon} footerSubtext="stok potongan dengan stok > 0" />
     <StatCard title="Total PCS Tersedia" value={totalPcs} icon={PackageIcon} footerSubtext="pcs potongan siap pakai" />
-    <StatCard title="Stok Habis" value={stokHabis} icon={PackageXIcon} footerSubtext="stok potongan dengan stok 0" />
+    <StatCard title="Stok Habis" value={stokHabis} icon={PackageXIcon} footerSubtext="varian ukuran dengan stok 0" />
   {/if}
 </div>
 
@@ -283,7 +283,7 @@
   </div>
   {#if groupHabis > 0}
     <Button variant="outline" size="sm" onclick={() => (tampilHabis = !tampilHabis)}>
-      {tampilHabis ? "Sembunyikan yang habis" : `Tampilkan yang habis (${groupHabis})`}
+      {tampilHabis ? "Sembunyikan yang habis" : `Tampilkan yang habis (${groupHabis} model)`}
     </Button>
   {/if}
 </div>

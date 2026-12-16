@@ -114,7 +114,7 @@
   // Cutting baju yang sudah selesai (CUTTING_DONE, bukan batch jahit dari potongan)
   // hasilnya sudah masuk stok potongan, jadi bukan antrean jahit dan sudah tuntas.
   const cuttingTuntas = (b: BatchProduksi) =>
-    b.status === "CUTTING_DONE" && !b.dari_potongan && b.jenis_produk !== "hijab";
+    b.status === "CUTTING_DONE" && !b.dari_potongan && (b.jenis_produk !== "hijab" || !!b.stok_potongan_synced);
   let batchAktif = $derived(
     batches.filter((b) => b.status !== "COMPLETED" && !cuttingTuntas(b)),
   );
@@ -130,7 +130,7 @@
   let modelMap = $derived(new Map(modelBaju.map((m) => [m.id, m])));
   let modelNameMap = $derived(new Map(modelBaju.map((m) => [m.nama_model, m])));
 
-  const KRITIS_BARANG_JADI = 10;
+  const KRITIS_BARANG_JADI = 5; // sama dengan halaman Barang Jadi
   const KRITIS_KAIN = 100;
 
   function fulfilledKeluarItems(k: BarangKeluar): BarangKeluarItem[] {
@@ -433,7 +433,10 @@
 
   function buildStatusDist() {
     const map: Partial<Record<StatusBatch, number>> = {};
-    for (const b of batches) map[b.status] = (map[b.status] ?? 0) + 1;
+    for (const b of batches) {
+      const status: StatusBatch = cuttingTuntas(b) ? "COMPLETED" : b.status;
+      map[status] = (map[status] ?? 0) + 1;
+    }
     const entries = Object.entries(map) as [StatusBatch, number][];
     return {
       labels: entries.map(([k]) => STATUS_PLAIN[k]),

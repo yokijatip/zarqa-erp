@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { kodeBatch } from '$lib/kode-batch';
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { goto } from "$app/navigation";
@@ -189,7 +190,7 @@
       }
 
       footerHalaman(doc);
-      doc.save(`rekap-penugasan-cutting-${new Date().toISOString().slice(0, 10)}.pdf`);
+      doc.save(`rekap-penugasan-cutting-${tanggalLokal()}.pdf`);
     } finally {
       exporting = false;
     }

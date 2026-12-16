@@ -85,8 +85,8 @@
         value={bahasa}
         onValueChange={(v) => (bahasa = v as Bahasa)}
       >
-        <Select.Trigger class="w-full">
-          {bahasaOpts.find((o) => o.value === bahasa)?.label}
+        <Select.Trigger class="w-full min-w-0">
+          <span class="min-w-0 truncate">{bahasaOpts.find((o) => o.value === bahasa)?.label}</span>
         </Select.Trigger>
         <Select.Content>
           {#each bahasaOpts as opt}
@@ -104,8 +104,8 @@
         value={zona}
         onValueChange={(v) => (zona = v as ZonaWaktu)}
       >
-        <Select.Trigger class="w-full">
-          {zonaOpts.find((o) => o.value === zona)?.label}
+        <Select.Trigger class="w-full min-w-0">
+          <span class="min-w-0 truncate">{zonaOpts.find((o) => o.value === zona)?.label}</span>
         </Select.Trigger>
         <Select.Content>
           {#each zonaOpts as opt}
@@ -123,8 +123,8 @@
         value={tanggal}
         onValueChange={(v) => (tanggal = v as FormatTanggal)}
       >
-        <Select.Trigger class="w-full">
-          {tanggalOpts.find((o) => o.value === tanggal)?.label}
+        <Select.Trigger class="w-full min-w-0">
+          <span class="min-w-0 truncate">{tanggalOpts.find((o) => o.value === tanggal)?.label}</span>
         </Select.Trigger>
         <Select.Content>
           {#each tanggalOpts as opt}
@@ -142,8 +142,8 @@
         value={angka}
         onValueChange={(v) => (angka = v as FormatAngka)}
       >
-        <Select.Trigger class="w-full">
-          {angkaOpts.find((o) => o.value === angka)?.label}
+        <Select.Trigger class="w-full min-w-0">
+          <span class="min-w-0 truncate">{angkaOpts.find((o) => o.value === angka)?.label}</span>
         </Select.Trigger>
         <Select.Content>
           {#each angkaOpts as opt}

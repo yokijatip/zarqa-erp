@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import { afterNavigate, goto } from "$app/navigation";
   import { onMount } from "svelte";
   import {
@@ -154,7 +155,7 @@
       delete nextHargaProduksi[u];
       fHargaProduksiByUkuran = nextHargaProduksi;
     } else {
-      fUkuran = UKURAN_ORDER.filter((x) => [...fUkuran, x].includes(x));
+      fUkuran = UKURAN_ORDER.filter((x) => [...fUkuran, u].includes(x));
     }
   }
 
@@ -706,6 +707,7 @@
         };
       });
       await updateModelBaju(variantModel.id, { varian_penjualan: firestoreVariants });
+      modelBajuCache.invalidate();
       await load(true);
       openVarian = false;
       variantModel = null;
@@ -836,9 +838,11 @@
 
       if (isEditing) {
         await updateModelBaju(editingId!, input);
+        modelBajuCache.invalidate();
         showSuccess(`Model "${fNama}" berhasil diperbarui.`);
       } else {
         await addModelBaju(input);
+        modelBajuCache.invalidate();
         showSuccess(`Model "${fNama}" berhasil ditambahkan.`);
       }
 
@@ -881,6 +885,7 @@
     saving = true;
     try {
       await deleteModelBaju(selectedModelHapus.id);
+      modelBajuCache.invalidate();
       const nama = selectedModelHapus.nama_model;
       openHapus = false;
       selectedModelHapus = null;
@@ -1232,7 +1237,7 @@
                     {/each}
                   </span>
                   <span class="font-medium">{(model.warna_tersedia ?? []).length} warna</span>
-                  <span class="ml-auto text-[11px] text-gray-400 transition-transform group-open:rotate-180">⌄</span>
+                  <ChevronDownIcon class="size-4 shrink-0 ml-auto text-gray-400 transition-transform group-open:rotate-180" />
                 </summary>
                 <div class="mt-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
                   {#each model.warna_tersedia ?? [] as w}
@@ -1301,7 +1306,7 @@
             <details class="group rounded-lg border border-border">
               <summary class="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted">
                 Harga per kanal penjualan ({Object.keys(model.harga_jual_per_kanal ?? {}).length})
-                <span class="text-[11px] transition-transform group-open:rotate-180">⌄</span>
+                <ChevronDownIcon class="size-4 shrink-0 transition-transform group-open:rotate-180" />
               </summary>
               <div class="space-y-2 border-t border-border p-2.5">
                 {#each Object.entries(model.harga_jual_per_kanal ?? {}) as [channelId, prices]}

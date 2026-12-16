@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { applySettings, loadSettings, saveSettings, type Tema, type Densitas } from '$lib/stores/display.store';
 
@@ -14,6 +15,9 @@
   $effect(() => {
     applySettings({ tema, densitas, animasi });
   });
+
+  // Pratinjau yang tidak disimpan dibatalkan saat pindah halaman.
+  onDestroy(() => applySettings(loadSettings()));
 
   function simpan() {
     saveSettings({ tema, densitas, animasi });

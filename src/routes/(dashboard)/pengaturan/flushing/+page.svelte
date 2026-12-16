@@ -114,11 +114,23 @@
           warning: "Semua batch dan riwayat proses produksi akan dihapus.",
         },
         {
+          collection: "kode_batch",
+          label: "Nomor Urut ID Batch",
+          description: "Counter nomor urut ID batch.",
+          warning: "Nomor urut ID batch akan mulai dari awal.",
+        },
+        {
           collection: "reject_items",
           label: "Data Reject",
           description: "Reject produksi yang menunggu atau sudah diselesaikan.",
           subcollections: ["riwayat_resolusi"],
           warning: "Pending reject dan riwayat penanganannya akan dihapus.",
+        },
+        {
+          collection: "pekerjaan_steam",
+          label: "Pekerjaan Steam",
+          description: "Catatan setoran steam mandiri yang dihitung ke upah.",
+          warning: "Catatan pekerjaan steam dihapus, jadi tidak lagi dihitung di penggajian.",
         },
       ],
     },
@@ -193,13 +205,7 @@
       label: "Laporan",
       description: "Log aktivitas yang tampil di halaman laporan akun.",
       targets: [
-        {
-          collection: "riwayat_proses",
-          label: "Aktivitas Proses Produksi",
-          description: "Log perubahan status batch cutting, jahit, dan steam.",
-          collectionGroup: true,
-          warning: "Hanya log aktivitas yang dihapus; batch produksinya tetap aman.",
-        },
+        // riwayat_proses sengaja tidak ada di sini: upah dihitung darinya.
         {
           id: "laporan_riwayat_barang_jadi",
           collection: "riwayat_barang_jadi",

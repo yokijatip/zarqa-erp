@@ -1,0 +1,75 @@
+rules_version = '2';
+
+// Aturan akses Zarqa ERP (web admin + aplikasi Android).
+// Login saja tidak cukup: pendaftaran akun dari client terbuka, jadi setiap
+// akses harus punya profil aktif di users/{uid}. Uji: firestore.rules.test.mjs
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function profil() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Harus sama dengan src/lib/akses-akun.ts.
+    function aktif() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (profil().role == 'developer'
+          || (profil().get('status_kerja', 'aktif') != 'nonaktif'
+            && (profil().get('tipe_akun', 'permanent') != 'temporary'
+              || profil().get('tanggal_expired', null) == null
+              || request.time < profil().tanggal_expired + duration.value(1, 'd'))));
+    }
+
+    function superUser() {
+      return aktif() && profil().role in ['owner', 'developer'];
+    }
+
+    // Sama dengan isKaryawanManager di web.
+    function pengelolaKaryawan() {
+      return aktif() && profil().role in ['admin_gudang', 'admin_hr', 'owner', 'developer'];
+    }
+
+    function roleBiasa(data) {
+      return !(data.get('role', '') in ['owner', 'developer']);
+    }
+
+    match /users/{uid} {
+      // Profil sendiri boleh dibaca walau nonaktif, supaya aplikasi bisa menampilkan alasannya.
+      allow get: if request.auth != null && (request.auth.uid == uid || aktif());
+      allow list: if aktif();
+
+      allow create: if superUser()
+        || (pengelolaKaryawan() && roleBiasa(request.resource.data));
+
+      allow update: if superUser()
+        || (pengelolaKaryawan() && request.auth.uid != uid
+          && roleBiasa(resource.data) && roleBiasa(request.resource.data))
+        || (aktif() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'photoURL', 'fcm_token', 'updatedAt']));
+
+      allow delete: if superUser()
+        || (pengelolaKaryawan() && request.auth.uid != uid && roleBiasa(resource.data));
+
+      match /notifikasi/{id} {
+        allow read, write: if aktif() && request.auth.uid == uid;
+      }
+    }
+
+    // Data operasional: semua karyawan aktif (role dibatasi di aplikasi).
+    match /{koleksi}/{dokumen=**} {
+      allow read, write: if koleksi != 'users' && aktif();
+    }
+
+    // Query collectionGroup (gaji, performa, hasil kerja, log aktivitas).
+    match /{path=**}/riwayat_proses/{id} {
+      allow read: if aktif();
+    }
+    match /{path=**}/riwayat/{id} {
+      allow read: if aktif();
+    }
+    match /{path=**}/riwayat_resolusi/{id} {
+      allow read: if aktif();
+    }
+  }
+}

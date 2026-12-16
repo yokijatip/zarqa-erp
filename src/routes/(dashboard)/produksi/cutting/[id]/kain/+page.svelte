@@ -37,6 +37,8 @@
   let loading = $state(true);
   let saving = $state(false);
   let errorMsg = $state<string | null>(null);
+  // Gagal simpan tidak boleh menghilangkan form.
+  let saveError = $state<string | null>(null);
   let fUkuran = $state<UkuranBaju | "">("");
   let fCatatan = $state("");
   let fKain = $state<KainForm[]>([]);
@@ -160,7 +162,7 @@
   async function submit() {
     if (!batch || !$currentUser || !canSubmit || !fUkuran) return;
     saving = true;
-    errorMsg = null;
+    saveError = null;
     try {
       const nama = $currentUser.name || $currentUser.email || $currentUser.uid;
       await lengkapiKainBatchCutting(
@@ -175,7 +177,7 @@
       stokKainCache.invalidate();
       await goto(`/monitor-produksi/${batch.id}`);
     } catch (error: any) {
-      errorMsg = error?.message ?? "Gagal menyimpan pembagian kain.";
+      saveError = error?.message ?? "Gagal menyimpan pembagian kain.";
     } finally {
       saving = false;
     }
@@ -357,6 +359,9 @@
         </div>
       </div>
 
+      {#if saveError}
+        <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{saveError}</p>
+      {/if}
       <div class="h-fit rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
         <p class="text-sm font-semibold text-gray-900">Estimasi Hasil</p>
         <p class="mt-3 text-4xl font-semibold text-cyan-700">{estimasiPcs}</p>

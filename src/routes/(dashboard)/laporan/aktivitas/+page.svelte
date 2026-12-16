@@ -3,7 +3,6 @@
     collection,
     collectionGroup,
     getDocs,
-    limit,
     query,
     writeBatch,
     type DocumentData,
@@ -22,12 +21,14 @@
   import SearchIcon from "@lucide/svelte/icons/search";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import { canonicalUkuran } from "$lib/types";
+  import { canonicalUkuran, type BatchProduksi } from "$lib/types";
+  import { kodeBatch } from "$lib/kode-batch";
 
   type ActivityCategory =
     | "produksi"
     | "stok_jadi"
     | "stok_kain"
+    | "stok_hijab"
     | "barang_keluar"
     | "keuangan"
     | "gaji"
@@ -51,6 +52,7 @@
     { value: "produksi", label: "Produksi" },
     { value: "stok_jadi", label: "Stok Barang Jadi" },
     { value: "stok_kain", label: "Stok Kain" },
+    { value: "stok_hijab", label: "Stok Hijab" },
     { value: "barang_keluar", label: "Barang Keluar" },
     { value: "keuangan", label: "Keuangan" },
     { value: "gaji", label: "Gaji" },
@@ -145,7 +147,9 @@
       barang_keluar: "Barang keluar",
       batal_keluar: "Batal barang keluar",
       reject_diperbaiki: "Reject diperbaiki",
-      restock: "Restock kain",
+      hasil_produksi: "Hasil produksi",
+      stok_awal: "Stok awal",
+      restock: "Restock",
       pemakaian_produksi: "Pakai kain produksi",
     };
     return tipe ? labels[tipe] ?? tipe.replaceAll("_", " ") : "-";
@@ -167,11 +171,11 @@
   }
 
   function dateQuery(base: Query<DocumentData>, _field: string): Query<DocumentData> {
-    // Collection-group queries need a composite index for where + orderBy.
-    // Activity volume is bounded here, so read a capped page and filter/sort
-    // after normalizing rows. This keeps the activity screen usable before
-    // indexes are deployed and across mixed legacy timestamp fields.
-    return query(base, limit(500));
+    // Collection-group queries need a composite index for where + orderBy, so
+    // filter/sort after normalizing rows. A limit without orderBy would return
+    // an arbitrary subset and hide the newest activity.
+    // shortcut: reads every log, add indexed date queries when this gets slow.
+    return query(base);
   }
 
   function makeUserName(data: any, uidKeys: string[], nameKeys: string[]): { uid: string; name: string } {
@@ -201,7 +205,7 @@
       userName: user.name,
       category: "produksi",
       action: data.status_dari
-        ? `${statusLabel(data.status_dari)} -> ${statusLabel(data.status_ke)}`
+        ? `${statusLabel(data.status_dari)} → ${statusLabel(data.status_ke)}`
         : statusLabel(data.status_ke),
       detail: detail || "Perubahan proses produksi",
       reference: snap.ref.parent.parent?.id ? `Batch ${snap.ref.parent.parent.id}` : snap.id,
@@ -222,7 +226,7 @@
       userName: user.name,
       category: "stok_jadi",
       action: stockActionLabel(data.tipe),
-      detail: `${data.nama_model ?? "-"}${data.nama_warna ? ` - ${data.nama_warna}` : ""} ${data.ukuran ? canonicalUkuran(String(data.ukuran)) : ""}: ${jumlah > 0 ? "+" : ""}${jumlah} pcs (${data.stok_sebelum ?? 0} -> ${data.stok_sesudah ?? 0})${data.catatan ? ` - ${data.catatan}` : ""}`,
+      detail: `${data.nama_model ?? "-"}${data.nama_warna ? ` - ${data.nama_warna}` : ""} ${data.ukuran ? canonicalUkuran(String(data.ukuran)) : ""}: ${jumlah > 0 ? "+" : ""}${jumlah} pcs (${data.stok_sebelum ?? 0} → ${data.stok_sesudah ?? 0})${data.catatan ? ` - ${data.catatan}` : ""}`,
       reference: data.batch_id ? `Batch ${data.batch_id}` : snap.id,
     };
   }
@@ -231,6 +235,8 @@
     const data = snap.data();
     const tanggal = toDate(data.timestamp ?? data.createdAt ?? data.updatedAt);
     const user = makeUserName(data, ["dicatat_oleh_uid", "dibuat_oleh_uid"], ["dicatat_oleh_nama", "dibuat_oleh_nama"]);
+    // Grup "riwayat" berisi riwayat kain dan hijab; bedakan dari koleksi induknya.
+    const hijab = snap.ref.parent.parent?.parent.id === "stok_hijab";
     return {
       id: rowId("stok_kain_riwayat", snap),
       source: "stok_kain_riwayat",
@@ -238,10 +244,10 @@
       tanggal,
       userUid: user.uid,
       userName: user.name,
-      category: "stok_kain",
+      category: hijab ? "stok_hijab" : "stok_kain",
       action: stockActionLabel(data.tipe),
-      detail: `${data.nama_kain ?? data.nama_model ?? "Kain"}${data.nama_warna ? ` - ${data.nama_warna}` : ""}: ${data.jumlah ?? 0} ${data.satuan ?? "yard"} (${data.stok_sebelum ?? 0} -> ${data.stok_sesudah ?? 0})${data.supplier ? ` - supplier ${data.supplier}` : ""}${data.catatan ? ` - ${data.catatan}` : ""}`,
-      reference: snap.ref.parent.parent?.id ? `Kain ${snap.ref.parent.parent.id}` : snap.id,
+      detail: `${data.nama_kain ?? data.nama_model ?? (hijab ? "Hijab" : "Kain")}${data.nama_warna ? ` - ${data.nama_warna}` : ""}: ${data.jumlah ?? 0} ${data.satuan ?? (hijab ? "pcs" : "yard")} (${data.stok_sebelum ?? 0} → ${data.stok_sesudah ?? 0})${data.supplier ? ` - supplier ${data.supplier}` : ""}${data.catatan ? ` - ${data.catatan}` : ""}`,
+      reference: snap.ref.parent.parent?.id ? `${hijab ? "Hijab" : "Kain"} ${snap.ref.parent.parent.id}` : snap.id,
     };
   }
 
@@ -295,8 +301,8 @@
       userName: user.name,
       category: "gaji",
       action: "Pembayaran gaji",
-      detail: `${data.karyawan_nama ?? data.karyawan_uid ?? "-"} (${data.divisi ?? "-"}): ${rupiah(Number(data.total_gaji ?? 0))}, ${data.total_pcs ?? 0} pcs`,
-      reference: `${data.periode_start ?? "-"} s/d ${data.periode_end ?? "-"}`,
+      detail: `${data.karyawan_nama ?? data.karyawan_uid ?? "-"} (${data.divisi ?? "-"}): ${rupiah(Number(data.total_gaji ?? 0))}${data.total_pcs ? `, ${data.total_pcs} pcs` : ""}`,
+      reference: [data.periode_start, data.periode_end].map((v) => (v ? new Date(v).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }) : "-")).join(" s/d "),
     };
   }
 
@@ -336,6 +342,36 @@
     };
   }
 
+  /** Ganti ID dokumen dan UID dengan ID batch / nama yang bisa dibaca orang. */
+  async function bacaNama(rows: ActivityRow[]): Promise<ActivityRow[]> {
+    const [batchSnap, kainSnap, userSnap, rejectSnap, hijabSnap] = await Promise.all(
+      ["batch_produksi", "stok_kain", "users", "reject_items", "stok_hijab"].map((nama) => getDocs(collection(db, nama))),
+    );
+    const batch = new Map(batchSnap.docs.map((d) => [d.id, kodeBatch({ id: d.id, ...d.data() } as BatchProduksi)]));
+    const kain = new Map(kainSnap.docs.map((d) => [d.id, [d.data().nama_kain, d.data().nama_warna].filter(Boolean).join(" ")]));
+    const user = new Map(userSnap.docs.map((d) => [d.id, String(d.data().name ?? "")]));
+    const email = new Map(userSnap.docs.map((d) => [String(d.data().email ?? ""), String(d.data().name ?? "")]));
+    const reject = new Map(rejectSnap.docs.map((d) => [d.id, batch.get(d.data().batch_id)]));
+    const hijab = new Map(hijabSnap.docs.map((d) => [d.id, [d.data().nama_hijab, d.data().nama_warna].filter(Boolean).join(" ")]));
+    const sumber = { Batch: batch, Kain: kain, Hijab: hijab, Reject: reject } as const;
+
+    return rows.map((row) => {
+      const cocok = row.reference.match(/^(Batch|Kain|Hijab|Reject) (\S+)$/);
+      const nama = cocok ? sumber[cocok[1] as keyof typeof sumber].get(cocok[2]) : undefined;
+      // ID acak Firestore tidak berarti apa-apa bagi pembaca.
+      const reference = cocok
+        ? nama ? `${cocok[1] === "Reject" ? "Batch" : cocok[1]} ${nama}` : ""
+        :
+          // Penanda internal (mis. stok_kain:<id>) juga disembunyikan.
+          /^((stok_kain|stok_hijab|tutup_buku):)?[A-Za-z0-9]{20}$/.test(row.reference) ? "" : row.reference;
+      return {
+        ...row,
+        reference,
+        userName: user.get(row.userName) || email.get(row.userName) || row.userName,
+      };
+    });
+  }
+
   async function readRows(): Promise<ActivityRow[]> {
     const [
       prosesSnap,
@@ -373,7 +409,7 @@
     loading = true;
     errorMsg = null;
     try {
-      allRows = await readRows();
+      allRows = await bacaNama(await readRows());
     } catch (e: any) {
       errorMsg = e?.message ?? "Gagal memuat aktivitas akun.";
     } finally {
@@ -436,7 +472,6 @@
     errorMsg = null;
     try {
       const counts = await Promise.all([
-        deleteDocsByQuery(getDocs(collectionGroup(db, "riwayat_proses"))),
         deleteDocsByQuery(getDocs(collection(db, "riwayat_barang_jadi"))),
         deleteDocsByQuery(getDocs(collectionGroup(db, "riwayat"))),
         deleteDocsByQuery(getDocs(collectionGroup(db, "riwayat_resolusi"))),
@@ -611,40 +646,37 @@
       {/if}
     </div>
     <div class="hidden min-w-0 max-w-full overflow-hidden md:block">
-      <Table.Root class="w-full table-fixed">
+      <Table.Root class="w-full">
         <Table.Header>
           <Table.Row>
-            <Table.Head class="w-44">Waktu</Table.Head>
-            <Table.Head class="w-48">User</Table.Head>
-            <Table.Head class="w-36">Kategori</Table.Head>
+            <Table.Head class="w-32">Waktu</Table.Head>
+            <Table.Head class="w-40">User</Table.Head>
             <Table.Head class="w-48">Aktivitas</Table.Head>
             <Table.Head>Detail</Table.Head>
-            <Table.Head class="w-44">Referensi</Table.Head>
           </Table.Row>
         </Table.Header>
         <Table.Body>
           {#if filteredRows.length === 0}
             <Table.Row>
-              <Table.Cell colspan={6} class="h-28 text-center text-gray-400">
+              <Table.Cell colspan={4} class="h-28 text-center text-gray-400">
                 {loading ? "Memuat aktivitas..." : "Tidak ada aktivitas pada filter ini."}
               </Table.Cell>
             </Table.Row>
           {:else}
             {#each visibleRows as row (row.id)}
               <Table.Row>
-                <Table.Cell class="text-sm text-gray-600">{formatDateTime(row.tanggal)}</Table.Cell>
-                <Table.Cell>
-                  <p class="font-medium text-gray-900">{row.userName}</p>
-                  <p class="text-xs text-gray-400">{row.userUid}</p>
-                </Table.Cell>
-                <Table.Cell>
-                  <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">
+                <Table.Cell class="align-top text-sm text-gray-600">{formatDateTime(row.tanggal)}</Table.Cell>
+                <Table.Cell class="align-top font-medium break-words text-gray-900">{row.userName}</Table.Cell>
+                <Table.Cell class="align-top">
+                  <p class="font-medium text-gray-900">{row.action}</p>
+                  <span class="mt-1 inline-block rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-gray-700">
                     {categoryLabel(row.category)}
                   </span>
                 </Table.Cell>
-                <Table.Cell class="break-words font-medium text-gray-900">{row.action}</Table.Cell>
-                <Table.Cell class="break-words text-sm text-gray-600">{row.detail}</Table.Cell>
-                <Table.Cell class="break-all text-xs text-gray-400">{row.reference}</Table.Cell>
+                <Table.Cell class="align-top break-words whitespace-normal">
+                  <p class="text-sm text-gray-700">{row.detail}</p>
+                  {#if row.reference}<p class="mt-1 text-xs text-gray-400">{row.reference}</p>{/if}
+                </Table.Cell>
               </Table.Row>
             {/each}
           {/if}
@@ -673,10 +705,12 @@
                 <dt class="text-gray-400">Detail</dt>
                 <dd class="break-words text-gray-700">{row.detail}</dd>
               </div>
+              {#if row.reference}
               <div>
                 <dt class="text-gray-400">Referensi</dt>
                 <dd class="break-all text-gray-500">{row.reference}</dd>
               </div>
+              {/if}
             </dl>
           </article>
         {/each}
@@ -699,7 +733,7 @@
       <div class="max-w-2xl">
         <h2 class="font-semibold text-red-900">Flush Aktivitas</h2>
         <p class="mt-1 text-sm text-red-700">
-          Menghapus log riwayat proses, stok barang jadi, stok kain, dan resolusi reject. Data inti seperti barang keluar, transaksi keuangan, pembayaran gaji, stok, model, dan akun tidak dihapus.
+          Menghapus log stok barang jadi, stok kain, stok hijab, dan resolusi reject. Riwayat proses produksi tidak dihapus karena dipakai menghitung gaji. Data inti seperti barang keluar, transaksi keuangan, pembayaran gaji, stok, model, dan akun juga tidak dihapus.
         </p>
       </div>
       <div class="grid gap-2 sm:min-w-[360px]">

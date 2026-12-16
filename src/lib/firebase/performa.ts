@@ -1,6 +1,7 @@
 // src/lib/firebase/performa.ts
 import { collectionGroup, getDocs, orderBy, query, Timestamp, where } from 'firebase/firestore';
 import { db } from './config';
+import { getPekerjaanSteamPeriode } from './pekerjaan-steam';
 import type { RiwayatProses, StatusBatch } from '$lib/types';
 
 export interface PerformaKaryawan {
@@ -109,6 +110,16 @@ export async function getPerformaPerDivisi(options?: { dari?: string; sampai?: s
       }
     }
   });
+
+  // Steam mandiri tidak tercatat di riwayat batch.
+  const steamMandiri = await getPekerjaanSteamPeriode(
+    dari || sampai ? { start: dari ?? new Date(0), end: sampai ?? new Date() } : null,
+  );
+  for (const kerja of steamMandiri) {
+    const entry = getOrCreate(kerja.uid, kerja.nama, 'Steam');
+    entry.total_pcs_berhasil += kerja.pcs;
+    entry.jumlah_batch += 1;
+  }
 
   const result: Record<DivisiKey, PerformaKaryawan[]> = {
     Cutting: [],

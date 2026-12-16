@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modelBajuCache } from "$lib/stores/data-cache.svelte";
   import { updateModelBaju } from "$lib/firebase/model-baju";
   import { isOwner } from "$lib/stores/auth.store";
   import { UKURAN_ORDER } from "$lib/types";
@@ -247,6 +248,7 @@
         tarif_steam: linkedToSource ? 0 : ownerCanEditFinancials ? Number(fTarifSteam) || 0 : model.tarif_steam ?? 0,
       };
       await updateModelBaju(model.id, input);
+      modelBajuCache.invalidate();
       onSaved();
     } catch (error) {
       onError(error instanceof Error ? error.message : "Gagal memperbarui model.");

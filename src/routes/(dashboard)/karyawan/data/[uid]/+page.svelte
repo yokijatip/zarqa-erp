@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { karyawanCache } from "$lib/stores/data-cache.svelte";
+  import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { page } from "$app/stores";
   import { isKaryawanManager } from "$lib/stores/auth.store";
@@ -173,7 +175,7 @@
     if (!value) return "";
     const date = value.toDate ? value.toDate() : new Date(value);
     if (Number.isNaN(date.getTime())) return "";
-    return date.toISOString().slice(0, 10);
+    return tanggalLokal(date);
   }
 
   function roleDivisi(role: string): string {
@@ -241,6 +243,7 @@
         tipe_penggajian: eTipePenggajian,
         gaji_pokok: Number(eGajiPokok) || 0,
       });
+      karyawanCache.invalidate();
       openEdit = false;
       showSuccess("Data karyawan berhasil diperbarui.");
       await load();

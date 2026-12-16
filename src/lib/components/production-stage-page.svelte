@@ -780,13 +780,7 @@
             <!-- Pilih petugas steam -->
             <div class="space-y-1.5">
               <p class="text-sm font-medium text-gray-700">Petugas Steam</p>
-              {#if quickBatch.penugasan?.steam}
-                <div
-                  class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm font-medium text-gray-800"
-                >
-                  {quickBatch.penugasan.steam.nama}
-                </div>
-              {:else if quickWorkers.length === 0}
+              {#if quickWorkers.length === 0}
                 <p class="text-xs text-amber-600">
                   Belum ada akun Kepala Steam di sistem.
                 </p>

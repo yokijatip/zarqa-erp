@@ -354,6 +354,8 @@
     (mode === "jahit" ? !!selectedPotonganGroup : fModelId !== "") &&
       (mode === "jahit" || isHijab || fUkuran !== "") &&
       (mode === "jahit" ? totalPcs > 0 : true) &&
+      // Kain yang sudah diisi tanpa estimasi pcs akan terbuang diam-diam.
+      (mode !== "cutting" || isHijab || fKain.every((k) => !k.kain_id) || totalPcs > 0) &&
        (mode !== "cutting" || !isHijab || (totalPcs > 0 && kainDibutuhkan.length === fKain.length && jumlahJadi() >= totalPcs)) &&
       // Kain mentah hanya wajib diisi untuk mode cutting — jahit memakai stok
       // potongan (hasil cutting), bukan kain mentah, jadi tidak butuh input ini.
@@ -1052,7 +1054,7 @@
                                 {/if}
                                 <span class="truncate">{kainStok.nama_warna ?? "Tanpa warna"}</span>
                                 <span class="ml-auto shrink-0 text-gray-400">
-                                  {kainStok.stok_tersedia} {kainStok.satuan}
+                                  {+kainStok.stok_tersedia.toFixed(3)} {kainStok.satuan}
                                 </span>
                               </span>
                             {:else if kainEntry.jenis_kain}
@@ -1073,7 +1075,7 @@
                                   {/if}
                                   <span class="truncate">{kain.nama_warna ?? "Tanpa warna"}</span>
                                   <span class="ml-auto shrink-0 text-gray-400">
-                                    {kain.stok_tersedia} {kain.satuan}
+                                    {+kain.stok_tersedia.toFixed(3)} {kain.satuan}
                                   </span>
                                 </span>
                               </Select.Item>
@@ -1143,7 +1145,7 @@
                               {/if}
                               <span class="text-gray-400">({kain.satuan})</span>
                               <span class="ml-auto text-gray-400"
-                                >{kain.stok_tersedia}</span
+                                >{+kain.stok_tersedia.toFixed(3)}</span
                               >
                             </span>
                           </Select.Item>
@@ -1168,7 +1170,7 @@
                         {/if}
                         <span
                           class="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500"
-                          >{kainStok.stok_tersedia} {kainStok.satuan}</span
+                          >{+kainStok.stok_tersedia.toFixed(3)} {kainStok.satuan}</span
                         >
                       </div>
                     {/if}
@@ -1223,6 +1225,11 @@
                         dari kain ini · sisa {est.sisa.toFixed(2)} yard
                       </p>
                     {/if}
+                    {#if kainStok && parseFloat(kainEntry.jumlah_dipakai) > kainStok.stok_tersedia}
+                      <p class="text-xs font-medium text-red-600" role="alert">
+                        Melebihi stok. Tersedia {+kainStok.stok_tersedia.toFixed(3)} {kainStok.satuan}.
+                      </p>
+                    {/if}
                   </div>
                 {/each}
                 <button
@@ -1263,7 +1270,7 @@
                   <p class="text-3xl font-bold text-blue-700">{totalPcs}</p>
                   <p class="text-xs text-gray-500">target pcs hijab</p>
                   {#if perKainEstimasi.length < fKain.length || jumlahJadi() < totalPcs}
-                    <p class="mt-1 text-xs text-amber-600">Kapasitas kain belum mencukupi target.</p>
+                    <p class="mt-1 text-xs text-amber-600">{perKainEstimasi.length < fKain.length ? "Lengkapi jenis kain, jumlah dipakai, dan rasio per pcs." : "Kapasitas kain belum mencukupi target."}</p>
                   {:else}
                     <p class="mt-1 text-xs text-emerald-600">Kapasitas kain mencukupi.</p>
                   {/if}

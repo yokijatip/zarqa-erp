@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { barangJadiCache } from "$lib/stores/data-cache.svelte";
   import { onMount, untrack } from "svelte";
   import { page } from "$app/stores";
   import { afterNavigate, goto } from "$app/navigation";
@@ -130,6 +131,11 @@
       }
     }
     return [...map.entries()].map(([key, val]) => ({ key, ...val }));
+  });
+
+  // Satu warna saja: tidak ada pemilih warna, jadi pilih otomatis supaya aksi stok bisa dipakai.
+  $effect(() => {
+    if (!selectedColor && allColors.length === 1 && allColors[0].key) selectedColor = allColors[0].key;
   });
 
   let filteredItems = $derived.by(() => {
@@ -823,6 +829,7 @@
     masuk_restock: "Restock",
     masuk_stok_awal: "Stok Awal",
     masuk_retur: "Retur",
+    batal_keluar: "Pembatalan Kirim",
     masuk_lainnya: "Lainnya",
     kurangi_manual: "Kurangi Manual",
     set_manual: "Set Manual",
@@ -833,18 +840,12 @@
     masuk_restock: "bg-blue-100 text-blue-700",
     masuk_stok_awal: "bg-purple-100 text-purple-700",
     masuk_retur: "bg-amber-100 text-amber-700",
+    batal_keluar: "bg-amber-100 text-amber-700",
     masuk_lainnya: "bg-gray-100 text-gray-600",
     kurangi_manual: "bg-red-100 text-red-600",
     set_manual: "bg-gray-100 text-gray-600",
     reject_diperbaiki: "bg-teal-100 text-teal-700",
   };
-
-  // Tipe yang MENAMBAH stok (ditampilkan hijau/teal dengan tanda "+").
-  // Selain yang diawali "masuk", reject_diperbaiki juga menambah stok
-  // (pcs reject yang berhasil diperbaiki masuk balik ke stok_tersedia).
-  function isTipeMasuk(tipe: string): boolean {
-    return tipe.startsWith("masuk") || tipe === "reject_diperbaiki";
-  }
 
   const PROSES_LABEL: Record<string, string> = {
     PENDING_CUTTING: "Menunggu Cutting",
@@ -909,8 +910,10 @@
   }
 
   let riwayatMasukUntukWarna = $derived.by(() => {
-    if (!selectedColor) return riwayatMasuk;
-    return riwayatMasuk.filter((r) => warnaRiwayat(r) === selectedColor);
+    // Pengiriman sudah tampil di Riwayat Keluar.
+    const rows = riwayatMasuk.filter((r) => r.tipe !== "barang_keluar");
+    if (!selectedColor) return rows;
+    return rows.filter((r) => warnaRiwayat(r) === selectedColor);
   });
 
   // Filter berdasarkan warna aktif + rentang tanggal (kalau diisi)
@@ -1208,6 +1211,7 @@
           },
           { uid, nama, tipe: sumberMeta.tipe, catatan: sumberMeta.catatan },
         );
+        barangJadiCache.invalidate();
         showSuccess(
           `+${fJumlah} pcs berhasil ditambahkan ke stok ukuran ${selectedItem.ukuran}.`,
         );
@@ -1218,6 +1222,7 @@
           nama,
           tipe: "kurangi_manual",
         });
+        barangJadiCache.invalidate();
         showSuccess(
           `-${fJumlah} pcs berhasil dikurangi dari stok ukuran ${selectedItem.ukuran}.`,
         );
@@ -1228,6 +1233,7 @@
           nama,
           tipe: "set_manual",
         });
+        barangJadiCache.invalidate();
         showSuccess(
           `Stok ukuran ${selectedItem.ukuran} diset ke ${fJumlah} pcs.`,
         );
@@ -1853,11 +1859,11 @@
 
               <div class="w-20 shrink-0 text-right">
                 <span
-                  class="text-sm font-semibold {isTipeMasuk(group.tipe)
+                  class="text-sm font-semibold {historyMovement(group.items[0]) === "masuk"
                     ? 'text-teal-700 dark:text-teal-300'
                     : 'text-red-600 dark:text-red-300'}"
                 >
-                  {isTipeMasuk(group.tipe) ? "+" : "−"}{group.totalJumlah} pcs
+                  {historyMovement(group.items[0]) === "masuk" ? "+" : "−"}{group.totalJumlah} pcs
                 </span>
               </div>
 

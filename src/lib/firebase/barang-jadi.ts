@@ -7,6 +7,7 @@ import {
 import { db } from './config';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, ukuranAliases, getStokHijabIdUntukWarna, resolveStokHijabIdUntukWarna, type StokBarangJadi, type BarangKeluar, type BarangKeluarInput, type RiwayatBarangJadi, type TipeRiwayatBarangJadi, type SumberProduksi, type BatchProduksi, type BarangKeluarItem, type DetailKeluar, type StokHijab, type KomponenVarianPenjualan, type ModelBaju, type ModelHijab } from '$lib/types';
+import { pastikanPeriodeTerbuka } from './keuangan';
 import { DEFAULT_KANAL_PENJUALAN, adminFeeForChannel, channelIdForName, getKanalPenjualan, netSalesValue } from './penjualan';
 import { hargaJualKanalUntukUkuran, hargaJualVarianKanalUntukUkuran, modeHargaVarian } from '$lib/sales/penjualan';
 import { pilihDokumenStok } from './stok-util';
@@ -186,7 +187,7 @@ function buildBarangJadiDocId(modelId: string, ukuran: string, namaWarna?: strin
 }
 
 // Tambahkan satu lot produksi ke akhir antrian sumber_produksi sebuah pool
-// stok_barang_jadi. Kalau lot terakhir berasal dari batch_id yang sama,
+// stok_barang_jadi. Kalau lot terakhir berasal dari batch dan petugas yang sama,
 // jumlah pcs-nya digabung (mis. batch yang disetor bertahap dari steam).
 export function appendSumberProduksiLot(
   existing: SumberProduksi[] | undefined,
@@ -194,7 +195,10 @@ export function appendSumberProduksiLot(
 ): SumberProduksi[] {
   const list = existing ? [...existing] : [];
   const last = list[list.length - 1];
-  if (last && last.batch_id === lot.batch_id) {
+  const samaPetugas = (['cutting', 'jahit', 'steam'] as const).every(
+    (tahap) => last?.penugasan?.[tahap]?.uid === lot.penugasan?.[tahap]?.uid,
+  );
+  if (last && last.batch_id === lot.batch_id && samaPetugas) {
     list[list.length - 1] = { ...last, jumlah_pcs: (last.jumlah_pcs ?? 0) + (lot.jumlah_pcs ?? 0) };
     return list;
   }
@@ -474,6 +478,7 @@ export async function catatBarangKeluar(
   data: BarangKeluarInput,
   dicatatOlehUid: string
 ): Promise<string> {
+  await pastikanPeriodeTerbuka(new Date());
   const normalizedItems: BarangKeluarItem[] =
     data.items && data.items.length > 0
       ? data.items.map((item) => ({
@@ -866,6 +871,7 @@ export async function getRiwayatBarangKeluar(): Promise<BarangKeluar[]> {
 
 // Ambil riwayat barang keluar berdasarkan rentang tanggal — untuk halaman Barang Keluar.
 // Jika range null (periode "Semua"), ambil 500 dokumen terbaru saja.
+// Tanpa limit: dipakai untuk total penjualan dan kas, yang salah bila sebagian order terpotong.
 export async function getRiwayatBarangKeluarByPeriod(
   range: { start: Date; end: Date } | null,
 ): Promise<BarangKeluar[]> {
@@ -875,12 +881,10 @@ export async function getRiwayatBarangKeluarByPeriod(
         where('tanggal_keluar', '>=', Timestamp.fromDate(range.start)),
         where('tanggal_keluar', '<=', Timestamp.fromDate(range.end)),
         orderBy('tanggal_keluar', 'desc'),
-        limit(500),
       )
     : query(
         collection(db, COL_KELUAR),
         orderBy('tanggal_keluar', 'desc'),
-        limit(500),
       );
   const snap = await getDocs(q);
   return snap.docs.map((d) => normalizeBarangKeluarSnapshot(d.id, d.data()));
@@ -1040,6 +1044,7 @@ export async function prosesPendingBarangKeluar(
   if (!keluarSnap.exists()) throw new Error('Catatan barang keluar tidak ditemukan');
 
   const keluar = normalizeBarangKeluarSnapshot(keluarSnap.id, keluarSnap.data());
+  await pastikanPeriodeTerbuka(keluar.tanggal_keluar);
   const initialItems: BarangKeluarItem[] =
     keluar.items && keluar.items.length > 0
       ? keluar.items
@@ -1288,6 +1293,7 @@ export async function batalBarangKeluar(
   if (!keluarSnap.exists()) throw new Error('Catatan barang keluar tidak ditemukan');
 
   const keluar = normalizeBarangKeluarSnapshot(keluarSnap.id, keluarSnap.data());
+  await pastikanPeriodeTerbuka(keluar.tanggal_keluar);
   const items: BarangKeluarItem[] =
     keluar.items && keluar.items.length > 0
       ? keluar.items
@@ -1343,9 +1349,15 @@ export async function batalBarangKeluar(
         const { ref, data } = entry;
         const stokSesudah = data.stok_tersedia + detail.jumlah_pcs;
 
+        const totalKeluar = Math.max(0, data.total_keluar - detail.jumlah_pcs);
+        const sumber_produksi = (detail.sumber ?? []).reduce(
+          (queue, lot) => appendSumberProduksiLot(queue, lot),
+          data.sumber_produksi ?? [],
+        );
         transaction.update(ref, {
           stok_tersedia: stokSesudah,
-          total_keluar: Math.max(0, data.total_keluar - detail.jumlah_pcs),
+          total_keluar: totalKeluar,
+          sumber_produksi,
           updatedAt: serverTimestamp(),
         });
 
@@ -1365,6 +1377,8 @@ export async function batalBarangKeluar(
             timestamp: serverTimestamp(),
           });
         }
+        // Beberapa item bisa memakai dokumen stok yang sama; hitung bertumpuk.
+        Object.assign(data, { stok_tersedia: stokSesudah, total_keluar: totalKeluar, sumber_produksi });
       }
     }
 
@@ -1400,6 +1414,7 @@ export async function batalItemBarangKeluar(
   if (!keluarSnap.exists()) throw new Error('Catatan barang keluar tidak ditemukan');
 
   const keluar = normalizeBarangKeluarSnapshot(keluarSnap.id, keluarSnap.data());
+  await pastikanPeriodeTerbuka(keluar.tanggal_keluar);
   const initialItems: BarangKeluarItem[] =
     keluar.items && keluar.items.length > 0
       ? keluar.items
@@ -1565,6 +1580,7 @@ export async function returBarangKeluarItem(
   if (!keluarSnap.exists()) throw new Error('Catatan barang keluar tidak ditemukan');
 
   const keluar = normalizeBarangKeluarSnapshot(keluarSnap.id, keluarSnap.data());
+  await pastikanPeriodeTerbuka(keluar.tanggal_keluar);
   const initialItems: BarangKeluarItem[] =
     keluar.items && keluar.items.length > 0
       ? keluar.items

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
   import { currentUser } from "$lib/stores/auth.store";
@@ -15,7 +16,7 @@
   } from "$lib/firebase/stok-kain";
   import type { FirestoreCursor } from "$lib/firebase/pagination";
   import { getBatchListByDateRange } from "$lib/firebase/batch-produksi";
-  import { stokKainCache, warnaCache, masterKainCache } from "$lib/stores/data-cache.svelte";
+  import { stokKainCache, warnaCache, masterKainCache, kasTransaksiCache } from "$lib/stores/data-cache.svelte";
   import type { StokKain, Warna, MasterKain, BatchProduksi, RiwayatStokKain } from "$lib/types";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
@@ -123,6 +124,7 @@
   let rTanggalBeli = $state("");
   let rSupplier = $state("");
   let rHargaPerUnit = $state<number | "">("");
+  let rCatatPembelian = $state(true);
 
   // Form: kurangi stok
   let kJumlah = $state<number | "">("");
@@ -137,7 +139,7 @@
 
   // ── Analytics State ────────────────────────────────────────────────
   function toDateStr(d: Date): string {
-    return d.toISOString().slice(0, 10);
+    return tanggalLokal(d);
   }
 
   const _now = new Date();
@@ -471,6 +473,8 @@
           dibuat_oleh_nama: $currentUser?.name || $currentUser?.email,
         },
       } : undefined);
+      stokKainCache.invalidate();
+      kasTransaksiCache.invalidate();
       const namaKain = selectedMasterKain.nama_kain;
       await load(true);
       openTambah = false;
@@ -482,8 +486,8 @@
       fCatatPembelian = false;
       fCatatan = "";
       showSuccess(`Kain "${namaKain}" berhasil ditambahkan.`);
-    } catch {
-      showError("Gagal menyimpan data kain.");
+    } catch (e: unknown) {
+      showError(e instanceof Error ? e.message : "Gagal menyimpan data kain.");
     } finally {
       saving = false;
     }
@@ -501,7 +505,7 @@
         tanggal_beli: rTanggalBeli || undefined,
         supplier: rSupplier.trim() || undefined,
         harga_per_unit: rHargaPerUnit !== "" ? Number(rHargaPerUnit) : undefined,
-        ...(hargaPerUnit > 0
+        ...(rCatatPembelian && hargaPerUnit > 0
           ? {
               pembelianKeuangan: {
                 tanggal: tanggalBeli,
@@ -514,6 +518,8 @@
             }
           : {}),
       });
+      stokKainCache.invalidate();
+      kasTransaksiCache.invalidate();
       const nama = selectedKain.nama_kain;
       const satuan = selectedKain.satuan;
       await load(true);
@@ -525,8 +531,8 @@
       rSupplier = "";
       rHargaPerUnit = "";
       showSuccess(`Restock ${nama} sebesar ${jumlah} ${satuan} berhasil.`);
-    } catch {
-      showError("Gagal melakukan restock.");
+    } catch (e: unknown) {
+      showError(e instanceof Error ? e.message : "Gagal melakukan restock.");
     } finally {
       saving = false;
     }
@@ -571,9 +577,10 @@
     selectedKain = kain;
     rJumlah = "";
     rCatatan = "";
-    rTanggalBeli = new Date().toISOString().slice(0, 10);
+    rTanggalBeli = tanggalLokal();
     rSupplier = "";
     rHargaPerUnit = "";
+    rCatatPembelian = true;
     openRestock = true;
   }
 
@@ -589,6 +596,7 @@
     saving = true;
     try {
       await kurangiStokManual(kurangiKain.id, Number(kJumlah), kCatatan.trim() || undefined);
+      stokKainCache.invalidate();
       const nama = kurangiKain.nama_kain;
       const satuan = kurangiKain.satuan;
       const jumlah = Number(kJumlah);
@@ -619,6 +627,8 @@
     deleting = true;
     try {
       await deleteStokKain(editingKain.id);
+      stokKainCache.invalidate();
+      kasTransaksiCache.invalidate();
       await load(true);
       openEdit = false;
       editingKain = null;
@@ -644,6 +654,8 @@
         catatan: eCatatan.trim() || undefined,
         warna: selectedWarna,
       });
+      stokKainCache.invalidate();
+      kasTransaksiCache.invalidate();
       const nama = eNama.trim();
       await load(true);
       openEdit = false;
@@ -652,8 +664,8 @@
       eWarnaId = "";
       eCatatan = "";
       showSuccess(`Kain "${nama}" berhasil diperbarui.`);
-    } catch {
-      showError("Gagal menyimpan perubahan kain.");
+    } catch (e: unknown) {
+      showError(e instanceof Error ? e.message : "Gagal menyimpan perubahan kain.");
     } finally {
       saving = false;
     }
@@ -1612,6 +1624,22 @@
           Jika diisi, harga terakhir kain ini ikut diperbarui.
         </p>
       </div>
+
+      <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-3">
+        <input type="checkbox" bind:checked={rCatatPembelian} class="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+        <span>
+          <span class="block text-sm font-medium text-blue-900">Catat sebagai pembelian</span>
+          <span class="mt-0.5 block text-xs leading-relaxed text-blue-700">
+            {#if !rCatatPembelian}
+              Hanya stok yang bertambah. Kas tidak berubah.
+            {:else if Number(rJumlah) * Number(rHargaPerUnit || selectedKain?.harga_per_unit || 0) > 0}
+              Kas berkurang Rp{(Number(rJumlah) * Number(rHargaPerUnit || selectedKain?.harga_per_unit || 0)).toLocaleString("id-ID")}{rHargaPerUnit === "" ? " (harga beli terakhir)" : ""}. Laba tidak terpotong dua kali.
+            {:else}
+              Isi jumlah dan harga untuk melihat kas yang berkurang.
+            {/if}
+          </span>
+        </span>
+      </label>
     </div>
 
     <Dialog.Footer class="gap-2">

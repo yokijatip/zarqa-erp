@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { onMount } from "svelte";
   import {
     addStokHijab,
@@ -8,7 +9,7 @@
     restockHijab,
     updateStokHijab,
   } from "$lib/firebase/stok-hijab";
-  import { modelHijabCache, stokHijabCache, warnaCache } from "$lib/stores/data-cache.svelte";
+  import { modelHijabCache, stokHijabCache, warnaCache, kasTransaksiCache } from "$lib/stores/data-cache.svelte";
   import type { FirestoreCursor } from "$lib/firebase/pagination";
   import type { ModelHijab, RiwayatStokHijab, StokHijab, Warna } from "$lib/types";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -196,6 +197,8 @@
         ...(fCatatan.trim() ? { catatan: fCatatan.trim() } : {}),
       });
       stokHijabCache.invalidate();
+      kasTransaksiCache.invalidate();
+      stokHijabCache.invalidate();
       await load();
       openTambah = false;
       showSuccess(`Stok hijab "${nama}" berhasil ditambahkan.`);
@@ -209,7 +212,7 @@
   function bukaRestock(item: StokHijab) {
     selectedStok = item;
     rJumlah = "";
-    rTanggalBeli = new Date().toISOString().slice(0, 10);
+    rTanggalBeli = tanggalLokal();
     rSupplier = "";
     rCatatan = "";
     openRestock = true;
@@ -368,7 +371,8 @@
   }
 
   function labelRiwayat(type: RiwayatStokHijab["tipe"]): string {
-    return { stok_awal: "Stok awal", restock: "Restock", hasil_produksi: "Hasil produksi", barang_keluar: "Barang keluar", batal_keluar: "Pembatalan / retur", kurangi_manual: "Pengurangan manual" }[type];
+    return { stok_awal: "Stok awal", restock: "Restock", hasil_produksi: "Hasil produksi", barang_keluar: "Barang keluar", batal_keluar: "Pembatalan / retur", kurangi_manual: "Pengurangan manual",
+ reject_diperbaiki: 'Reject diperbaiki', }[type];
   }
 
   onMount(load);

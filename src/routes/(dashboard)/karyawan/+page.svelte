@@ -4,6 +4,7 @@
   import { isKaryawanManager } from "$lib/stores/auth.store";
   import { ROLE_LABEL } from "$lib/firebase/karyawan";
   import { getPenggajianPeriode, getPembayaranGajiPeriode, type PembayaranGajiRecord } from "$lib/firebase/penggajian";
+  import { sisaBelumDibayar } from "$lib/gaji-tercakup";
   import { getPeriodRange, type DateRange } from "$lib/period";
   import PeriodSelector from "$lib/components/period-selector.svelte";
   import type { UserProfile } from "$lib/types";
@@ -68,14 +69,14 @@
     new Set(penggajianMingguIni.map((d) => d.uid)).size,
   );
 
-  let pembayaranByUid = $derived(
-    new Map(pembayaranMingguIni.map((payment) => [payment.karyawan_uid, payment])),
-  );
   let totalNominalDibayar = $derived(
     pembayaranMingguIni.reduce((sum, payment) => sum + (payment.total_gaji || 0), 0),
   );
+  // Karyawan yang sudah dibayar tetap muncul bila ada pcs baru setelah pembayaran.
   let karyawanProduksiBelumDibayar = $derived(
-    penggajianMingguIni.filter((row) => !pembayaranByUid.has(row.uid)),
+    penggajianMingguIni
+      .map((row) => sisaBelumDibayar(row, pembayaranMingguIni))
+      .filter((row) => row.total_pcs > 0),
   );
   let produktivitasPerDivisi = $derived.by(() => {
     const map = new Map<string, { divisi: string; pcs: number; karyawan: number }>();

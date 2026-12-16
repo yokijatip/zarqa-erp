@@ -8,6 +8,9 @@
 // Breakdown model per karyawan dikelompokkan per model dengan detail warna, ukuran, dan tanggal
 
 import { collectionGroup, getDocs, getDoc, doc, collection, addDoc, serverTimestamp, query, where, orderBy, Timestamp } from 'firebase/firestore';
+import { tanggalLokal } from '$lib/utils';
+import { tercakupPembayaran } from '$lib/gaji-tercakup';
+import { pastikanPeriodeTerbuka } from './keuangan';
 import { db } from './config';
 import { consumeSumberCuttingLots } from './batch-produksi';
 import { getKaryawanList } from './karyawan';
@@ -118,7 +121,9 @@ async function getRejectRepairEvents(
       };
 
       if (!reject.batch_id || !reject.dicatat_oleh_uid) return;
-      if (reject.asal_proses !== 'STEAM_IN_PROGRESS' && reject.asal_proses !== 'STEAM_DONE') return;
+      const asal = String(reject.asal_proses ?? '');
+      const divisi: DivisiProduksi | null = asal.startsWith('STEAM') ? 'Steam' : asal.startsWith('JAHIT') ? 'Jahit' : null;
+      if (!divisi) return;
 
       const resolusiSnap = await getDocs(
         collection(db, 'reject_items', rejectDoc.id, 'riwayat_resolusi'),
@@ -139,7 +144,7 @@ async function getRejectRepairEvents(
 
         events.push({
           batchId: reject.batch_id,
-          divisi: 'Steam',
+          divisi,
           statusKe: 'COMPLETED',
           uid: reject.dicatat_oleh_uid,
           nama: reject.dicatat_oleh_nama ?? reject.dicatat_oleh_uid,
@@ -306,6 +311,7 @@ export interface PenggajianBreakdownDetail {
   ukuran: string;
   pcs: number;
   tanggal: string; // format: dd MMM yyyy HH:mm
+  waktu: number | null;
   batch_id: string;
   sumber_cutting?: PenggajianSumberLot[];
   sumber_jahit?: PenggajianSumberLot[];
@@ -366,6 +372,10 @@ export async function getPenggajianPeriode(
     // Setoran parsial Steam dan hasil perbaikan reject sudah menyimpan
     // karyawan yang benar pada event-nya. Jangan menggantinya dengan petugas
     // terakhir di batch karena satu batch boleh dikerjakan beberapa orang.
+    // Reject jahit bisa dicatat admin, jadi upahnya ke penjahit batch.
+    if (ev.sumber === 'reject_diperbaiki' && ev.divisi === 'Jahit') {
+      return batch.penugasan?.jahit ?? { uid: ev.uid, nama: ev.nama };
+    }
     if (ev.sumber === 'reject_diperbaiki' || ev.statusKe === 'STEAM_IN_PROGRESS') {
       return { uid: ev.uid, nama: ev.nama };
     }
@@ -383,7 +393,6 @@ export async function getPenggajianPeriode(
   function isValidProductionWorker(worker: { uid: string; nama: string }, divisi: DivisiProduksi): UserProfile | null {
     const profile = karyawanMap.get(worker.uid);
     if (!profile) return null;
-    if (profile.status_kerja === 'nonaktif') return null;
     return profile.role === DIVISI_ROLE[divisi] ? profile : null;
   }
 
@@ -451,6 +460,7 @@ export async function getPenggajianPeriode(
         ukuran: du.ukuran,
         pcs: du.jumlah_pcs,
         tanggal: formatTanggal(ev.timestamp),
+        waktu: ev.timestamp?.getTime() ?? null,
         batch_id: ev.batchId,
       };
 
@@ -470,7 +480,7 @@ export async function getPenggajianPeriode(
   for (const pekerjaan of pekerjaanSteam) {
     if (pekerjaan.pcs <= 0) continue;
     const profile = karyawanMap.get(pekerjaan.uid);
-    if (!profile || profile.status_kerja === 'nonaktif' || profile.role !== DIVISI_ROLE.Steam) continue;
+    if (!profile || profile.role !== DIVISI_ROLE.Steam) continue;
 
     const entry = getOrCreate(profile.uid, profile.name || pekerjaan.nama, 'Steam');
     entry.total_pcs += pekerjaan.pcs;
@@ -481,6 +491,7 @@ export async function getPenggajianPeriode(
       ukuran: pekerjaan.ukuran || 'All Size',
       pcs: pekerjaan.pcs,
       tanggal: formatTanggal(pekerjaan.timestamp ? tsToDate(pekerjaan.timestamp) : null),
+      waktu: tsToDate(pekerjaan.timestamp)?.getTime() ?? null,
       batch_id: `steam_${pekerjaan.id ?? 'manual'}`,
     });
   }
@@ -488,7 +499,7 @@ export async function getPenggajianPeriode(
   const result = [...map.values()];
   // Sort breakdown by date descending (newest first)
   for (const r of result) {
-    r.breakdown.sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+    r.breakdown.sort((a, b) => (b.waktu ?? 0) - (a.waktu ?? 0));
   }
   result.sort((a, b) => b.total_pcs - a.total_pcs);
 
@@ -611,7 +622,8 @@ export interface PembayaranGajiRecord {
  * Simpan bukti pembayaran gaji ke Firestore
  */
 export async function simpanPembayaranGaji(
-  data: Omit<PembayaranGajiRecord, 'id' | 'created_at'>
+  data: Omit<PembayaranGajiRecord, 'id' | 'created_at'>,
+  options?: { satuPerBulan?: boolean; waktuKerja?: number[] }
 ): Promise<string> {
   const colRef = collection(db, 'pembayaran_gaji');
   if (!data.karyawan_uid || !data.periode_start || !data.periode_end) {
@@ -622,17 +634,27 @@ export async function simpanPembayaranGaji(
   }
   // Satu karyawan hanya boleh dibayar satu kali untuk periode yang sama,
   // supaya gaji tidak terhitung ganda di kas dan laporan.
-  const sudahAda = await getDocs(
-    query(
-      colRef,
-      where('karyawan_uid', '==', data.karyawan_uid),
-      where('periode_start', '==', data.periode_start),
-      where('periode_end', '==', data.periode_end),
-    ),
-  );
-  const duplikat = sudahAda.docs.some((item) => (item.data() as PembayaranGajiRecord).divisi === data.divisi);
+  // Pembayaran dicatat hari ini, jadi hari ini tidak boleh sudah tutup buku.
+  await pastikanPeriodeTerbuka(new Date());
+  // Gaji bulanan: satu kali per bulan kalender, apa pun rentang periode yang dipilih.
+  const sudahAda = await getDocs(query(colRef, where('karyawan_uid', '==', data.karyawan_uid)));
+  const bulan = (iso: string) => tanggalLokal(new Date(iso)).slice(0, 7);
+  const duplikat = sudahAda.docs.some((item) => {
+    const lama = item.data() as PembayaranGajiRecord;
+    if (lama.divisi !== data.divisi) return false;
+    // Upah per pcs: yang dilarang adalah membayar pekerjaan yang sama dua kali.
+    if (options?.waktuKerja) return options.waktuKerja.some((w) => tercakupPembayaran(w, lama));
+    if (options?.satuPerBulan) return bulan(lama.periode_start) === bulan(data.periode_start);
+    return lama.periode_start === data.periode_start && lama.periode_end === data.periode_end;
+  });
   if (duplikat) {
-    throw new Error(`Gaji ${data.karyawan_nama} untuk periode ${data.periode_start} s/d ${data.periode_end} sudah pernah dicatat.`);
+    if (options?.waktuKerja) throw new Error(`Sebagian pekerjaan ${data.karyawan_nama} sudah dibayar. Muat ulang halaman lalu coba lagi.`);
+    const tgl = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    throw new Error(
+      options?.satuPerBulan
+        ? `Gaji bulanan ${data.karyawan_nama} untuk ${new Date(data.periode_start).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })} sudah pernah dicatat.`
+        : `Gaji ${data.karyawan_nama} untuk periode ${tgl(data.periode_start)} s/d ${tgl(data.periode_end)} sudah pernah dicatat.`,
+    );
   }
   const docRef = await addDoc(colRef, {
     ...data,

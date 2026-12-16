@@ -75,6 +75,17 @@ export async function getStokKainById(id: string): Promise<StokKain | null> {
 }
 
 // Tambah jenis kain baru
+async function pastikanKainUnik(nama: string, warnaId: string | undefined, kecualiId?: string): Promise<void> {
+  const kunci = nama.trim().toLowerCase();
+  const kembar = (await getStokKainList()).find(
+    (k) => k.id !== kecualiId && k.nama_kain.trim().toLowerCase() === kunci && (k.warna_id ?? '') === (warnaId ?? ''),
+  );
+  if (kembar) {
+    const label = [kembar.nama_kain, kembar.nama_warna].filter(Boolean).join(' - ');
+    throw new Error(`Kain "${label}" sudah ada. Tambah stoknya lewat tombol Restock.`);
+  }
+}
+
 export async function addStokKain(
   data: StokKainInput,
   options?: { pembelianKeuangan?: PembelianKainKeuangan },
@@ -82,6 +93,7 @@ export async function addStokKain(
   if (!Number.isFinite(data.stok_tersedia) || data.stok_tersedia < 0) {
     throw new Error('Stok awal kain tidak valid.');
   }
+  await pastikanKainUnik(data.nama_kain, data.warna_id);
   const ref = doc(collection(db, COL));
   const transaksiRef =
     options?.pembelianKeuangan && options.pembelianKeuangan.nominal > 0
@@ -166,7 +178,7 @@ export async function restockKain(
 
     const kain = { id: snap.id, ...snap.data() } as StokKain;
     const finalCatatan = catatan ?? kain.catatan;
-    const stokBaru = kain.stok_tersedia + tambahJumlah;
+    const stokBaru = Math.round((kain.stok_tersedia + tambahJumlah) * 1000) / 1000;
 
     transaction.update(ref, {
       stok_tersedia: stokBaru,
@@ -204,6 +216,12 @@ export async function updateStokKain(
     warna?: Pick<Warna, 'id' | 'nama_warna' | 'kode_hex'> | null;
   },
 ): Promise<void> {
+  const lama = await getStokKainById(id);
+  if (!lama) throw new Error('Kain tidak ditemukan.');
+  // Data lama yang sudah dobel tetap boleh diedit catatannya.
+  if (lama.nama_kain !== data.nama_kain || (lama.warna_id ?? '') !== (data.warna?.id ?? '')) {
+    await pastikanKainUnik(data.nama_kain, data.warna?.id, id);
+  }
   await updateDoc(doc(db, COL, id), {
     nama_kain: data.nama_kain,
     catatan: data.catatan?.trim() ? data.catatan.trim() : deleteField(),
@@ -226,7 +244,7 @@ export async function kurangiStokKain(id: string, jumlah: number): Promise<void>
     }
 
     transaction.update(ref, {
-      stok_tersedia: kain.stok_tersedia - jumlah,
+      stok_tersedia: Math.round((kain.stok_tersedia - jumlah) * 1000) / 1000,
       stok_terpakai: kain.stok_terpakai + jumlah,
       updatedAt: serverTimestamp(),
     });
@@ -242,7 +260,7 @@ export async function kembalikanStokKain(id: string, jumlah: number): Promise<vo
 
     const kain = { id: snap.id, ...snap.data() } as StokKain;
     transaction.update(ref, {
-      stok_tersedia: kain.stok_tersedia + jumlah,
+      stok_tersedia: Math.round((kain.stok_tersedia + jumlah) * 1000) / 1000,
       stok_terpakai: Math.max(0, kain.stok_terpakai - jumlah),
       updatedAt: serverTimestamp(),
     });
@@ -262,7 +280,7 @@ export async function kurangiStokManual(id: string, jumlah: number, catatan?: st
       throw new Error(`Stok kain "${kain.nama_kain}" tidak mencukupi (tersedia: ${kain.stok_tersedia})`);
     }
 
-    const stokBaru = kain.stok_tersedia - jumlah;
+    const stokBaru = Math.round((kain.stok_tersedia - jumlah) * 1000) / 1000;
     transaction.update(ref, {
       stok_tersedia: stokBaru,
       updatedAt: serverTimestamp(),

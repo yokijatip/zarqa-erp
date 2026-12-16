@@ -3,7 +3,7 @@
   import { goto } from "$app/navigation";
   import { catatBarangKeluar } from "$lib/firebase/barang-jadi";
   import { getKanalPenjualan } from "$lib/firebase/penjualan";
-  import { barangJadiCache, modelBajuCache, barangKeluarCache, modelHijabCache, stokHijabCache, invalidateStokKeluar } from "$lib/stores/data-cache.svelte";
+  import { barangJadiCache, modelBajuCache, barangKeluarCache, modelHijabCache, stokHijabCache, invalidateStokKeluar, invalidateStokProduksi } from "$lib/stores/data-cache.svelte";
   import { currentUser } from "$lib/stores/auth.store";
   import {
     TUJUAN_PENGIRIMAN_OPTIONS,
@@ -558,6 +558,8 @@
           },
           $currentUser.uid,
         );
+        invalidateStokKeluar();
+        invalidateStokProduksi();
       }
       invalidateStokKeluar();
       stokHijabCache.invalidate();

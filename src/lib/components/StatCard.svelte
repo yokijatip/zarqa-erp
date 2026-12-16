@@ -92,7 +92,7 @@
       <div class="mt-1.5 h-3 w-32 animate-pulse rounded bg-muted"></div>
     {:else}
       <Card.Title
-        class="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl {valueClass}"
+        class="text-lg font-semibold tabular-nums @[170px]/card:text-2xl @[250px]/card:text-3xl {valueClass}"
       >
         {typeof value === 'number' ? value.toLocaleString('id-ID') : value}
       </Card.Title>

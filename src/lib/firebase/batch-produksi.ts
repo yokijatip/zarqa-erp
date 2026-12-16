@@ -6,6 +6,7 @@ import {
   query, orderBy, where, onSnapshot,
   type DocumentData,
   type DocumentSnapshot,
+  type Transaction,
   type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -16,19 +17,45 @@ import { appendSumberProduksiLot } from './barang-jadi';
 import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi, type SumberProduksi } from '$lib/types';
 import { pilihDokumenStok } from './stok-util';
 import { kodeBatch, kodeDasar } from '$lib/kode-batch';
+import { lotProduksi, potongLot } from '$lib/sumber-lot';
 
 const COL = 'batch_produksi';
 
-/** Tambah nomor urut kalau ID yang sama sudah dipakai batch lain. */
-async function kodeUnik(dasar: string): Promise<string> {
+/**
+ * ID batch bernomor urut. Nomor terakhir disimpan di `kode_batch/{kunci}` dan
+ * diambil di dalam transaksi pembuatan batch, supaya order yang dibuat bersamaan
+ * tidak mendapat ID sama. `ambil` harus dipanggil sebelum write pertama.
+ */
+async function siapkanKode(dasar: string, hanyaJahit = false) {
+  // Batch lama belum tercatat di counter, jadi ID yang sudah ada tetap dicek.
   const snap = await getDocs(
     query(collection(db, COL), where('kode_batch', '>=', dasar), where('kode_batch', '<=', `${dasar}\uf8ff`)),
   );
-  const terpakai = new Set(snap.docs.map((item) => item.data().kode_batch as string));
-  let kode = dasar;
-  for (let n = 2; terpakai.has(kode); n++) kode = `${dasar}-${n}`;
-  return kode;
+  const terpakai = new Set(
+    snap.docs
+      .filter((item) => !hanyaJahit || item.data().dari_potongan === true)
+      .map((item) => item.data().kode_batch as string),
+  );
+  const ref = doc(db, 'kode_batch', hanyaJahit ? `jahit_${dasar}` : dasar);
+  return async (transaction: Transaction) => {
+    let nomor = ((await transaction.get(ref)).data()?.nomor ?? 0) + 1;
+    const susun = () => (nomor === 1 ? dasar : `${dasar}-${nomor}`);
+    while (terpakai.has(susun())) nomor++;
+    return { kode_batch: susun(), simpan: () => transaction.set(ref, { nomor }) };
+  };
 }
+
+/**
+ * Order jahit memakai ID batch cutting asalnya supaya satu barang bisa diikuti
+ * dengan satu ID. Nomor urut hanya muncul kalau potongan yang sama dijahit
+ * dalam beberapa order.
+ */
+async function siapkanKodeJahit(sumberBatchId: string | undefined, dasarCadangan: string) {
+  const sumber = sumberBatchId ? await getBatchById(sumberBatchId) : null;
+  return sumber ? siapkanKode(kodeBatch(sumber), true) : siapkanKode(dasarCadangan);
+}
+
+const bulatStok = (n: number) => Math.round(n * 1000) / 1000;
 
 // Reject yang ditemukan saat Steam sebenarnya cacat hasil Jahit — tukang steam
 // cuma menyetrika, tidak menjahit. Jadi kalau reject dicatat selagi batch masih
@@ -261,11 +288,13 @@ export async function createBatchProduksi(
   if (isHijab && !data.model_hijab_id) {
     throw new Error('Model hijab belum dipilih');
   }
-  if (totalPcs <= 0) throw new Error('Jumlah pcs harus lebih dari 0');
+  // Baju boleh 0 pcs: kain belum dibagikan, batch menunggu di PENDING_KAIN (sama dengan Android).
+  if (isHijab && totalPcs <= 0) throw new Error('Jumlah pcs harus lebih dari 0');
+  if (!isHijab && detailUkuran.length === 0) throw new Error('Ukuran wajib dipilih');
   const ref = doc(collection(db, COL));
   const kainList = gabungkanKainDigunakan((data.kain_digunakan ?? []).filter((kain) => (kain.jumlah_dipakai ?? 0) > 0));
   const siapCutting = totalPcs > 0 && kainList.length > 0;
-  const kode_batch = await kodeUnik(kodeDasar(normalizedData, new Date()));
+  const ambilKode = await siapkanKode(kodeDasar(normalizedData, new Date()));
 
   await runTransaction(db, async (transaction) => {
     const kainEntries: Array<{
@@ -292,6 +321,8 @@ export async function createBatchProduksi(
       });
     }
 
+    const { kode_batch, simpan } = await ambilKode(transaction);
+    simpan();
     transaction.set(ref, {
       ...normalizedData,
       kode_batch,
@@ -307,7 +338,7 @@ export async function createBatchProduksi(
 
     for (const { kain, kainRef, kainSnap, riwayatRef } of kainEntries) {
       const stok = kainSnap.data() as { stok_tersedia: number; stok_terpakai?: number };
-      const stokBaru = stok.stok_tersedia - kain.jumlah_dipakai;
+      const stokBaru = bulatStok(stok.stok_tersedia - kain.jumlah_dipakai);
       transaction.update(kainRef, {
         stok_tersedia: stokBaru,
         stok_terpakai: (stok.stok_terpakai ?? 0) + kain.jumlah_dipakai,
@@ -405,7 +436,7 @@ export async function lengkapiKainBatchCutting(
 
     for (const { kain, kainRef, kainSnap, riwayatRef } of kainEntries) {
       const stok = kainSnap.data() as { stok_tersedia: number; stok_terpakai?: number };
-      const stokBaru = stok.stok_tersedia - kain.jumlah_dipakai;
+      const stokBaru = bulatStok(stok.stok_tersedia - kain.jumlah_dipakai);
       transaction.update(kainRef, {
         stok_tersedia: stokBaru,
         stok_terpakai: (stok.stok_terpakai ?? 0) + kain.jumlah_dipakai,
@@ -443,7 +474,11 @@ async function createBatchHijabDariPotongan(
     : doc(db, 'stok_potongan', buildStokPotonganHijabDocId(modelHijabId, data.warna_id, data.nama_warna));
 
   const ref = doc(collection(db, COL));
-  const kode_batch = await kodeUnik(kodeDasar({ ...data, jenis_produk: 'hijab' }, new Date()));
+  const potongan = (await getDoc(stokRef)).data() as { sumber_cutting?: SumberCutting[] } | undefined;
+  const ambilKode = await siapkanKodeJahit(
+    consumeSumberCuttingLots(potongan?.sumber_cutting, totalPcs).consumed[0]?.batch_id,
+    kodeDasar({ ...data, jenis_produk: 'hijab' }, new Date()),
+  );
   await runTransaction(db, async (transaction) => {
     const stokSnapshot = await transaction.get(stokRef);
     if (!stokSnapshot.exists()) {
@@ -470,6 +505,8 @@ async function createBatchHijabDariPotongan(
       }),
     ];
 
+    const { kode_batch, simpan } = await ambilKode(transaction);
+    simpan();
     transaction.update(stokRef, {
       stok_tersedia: (stok.stok_tersedia ?? 0) - totalPcs,
       total_terpakai: (stok.total_terpakai ?? 0) + totalPcs,
@@ -522,7 +559,14 @@ export async function createBatchDariPotongan(
   }
 
   const ref = doc(collection(db, COL));
-  const kode_batch = await kodeUnik(kodeDasar(normalizedData, new Date()));
+  const pertama = detailUkuran[0];
+  const potongan = pertama
+    ? ((await getDoc(stokPotonganRefs.get(pertama.ukuran)!)).data() as { sumber_cutting?: SumberCutting[] } | undefined)
+    : undefined;
+  const ambilKode = await siapkanKodeJahit(
+    consumeSumberCuttingLots(potongan?.sumber_cutting, pertama?.jumlah_pcs ?? 0).consumed[0]?.batch_id,
+    kodeDasar(normalizedData, new Date()),
+  );
   await runTransaction(db, async (transaction) => {
     const stokSnapshots = await Promise.all(
       detailUkuran.map(async (du) => {
@@ -546,6 +590,8 @@ export async function createBatchDariPotongan(
     // Tarik lot cutting secara FIFO per ukuran, sebanyak pcs yang benar-benar diambil.
     // Sisa antrian (yang tidak terpakai) dikembalikan ke pool agar tetap bisa dilacak
     // untuk penarikan berikutnya.
+    const { kode_batch, simpan } = await ambilKode(transaction);
+    simpan();
     const sumberCuttingBaru: SumberCutting[] = [];
     for (const { du, stokRef, stokSnap } of stokSnapshots) {
       const stok = stokSnap.data() as { stok_tersedia: number; total_terpakai: number; sumber_cutting?: SumberCutting[] };
@@ -764,7 +810,7 @@ export async function updateStatusBatch(
 
     // Kurangi stok kain untuk batch lama yang belum dipotong saat order dibuat.
     for (const { kain, kRef, riwayatRef, stok_tersedia, stok_terpakai } of kainEntries) {
-      const stokBaru = stok_tersedia - kain.jumlah_dipakai;
+      const stokBaru = bulatStok(stok_tersedia - kain.jumlah_dipakai);
       transaction.update(kRef, {
         stok_tersedia: stokBaru,
         stok_terpakai: stok_terpakai + kain.jumlah_dipakai,
@@ -868,8 +914,8 @@ export async function splitJahitPartialToSteam(
   let createdChildId: string | null = null;
   const induk = await getBatchById(batchId);
   if (!induk) throw new Error('Batch tidak ditemukan');
-  // Pecahan setoran mendapat ID induk + nomor urut.
-  const kodeAnak = await kodeUnik(kodeBatch(induk));
+  // Pecahan setoran masih barang yang sama, jadi ID-nya sama dengan induk.
+  const kodeAnak = kodeBatch(induk);
 
   await runTransaction(db, async (transaction) => {
     const batchSnap = await transaction.get(batchRef);
@@ -952,6 +998,13 @@ export async function splitJahitPartialToSteam(
         ...batchData,
         kode_batch: kodeAnak,
         detail_ukuran: childDetail,
+        ...(batch.sumber_cutting
+          ? {
+              sumber_cutting: childDetail.flatMap((du) =>
+                potongLot(batch.sumber_cutting, du.ukuran, du.jumlah_pcs, batch.detail_ukuran.find((x) => x.ukuran === du.ukuran)?.jumlah_pcs ?? 0),
+              ),
+            }
+          : {}),
         total_pcs: totalBerhasil,
         pcs_saat_ini: totalBerhasil,
         status: 'JAHIT_DONE' as StatusBatch,
@@ -1254,6 +1307,27 @@ async function completeBatchHijabProduksi(
     if (!stokSnap.exists()) transaction.set(stokRef, stockPayload);
     else transaction.update(stokRef, stockPayload);
 
+    const pcsReject = Math.max(0, Math.floor(Number(riwayat.pcs_reject) || 0));
+    if (pcsReject > 0) {
+      createRejectItemsInTransaction(transaction, {
+        batchId,
+        modelId: currentBatch.model_id,
+        namaModel: currentBatch.nama_model,
+        namaWarna: currentBatch.nama_warna,
+        kodeHexWarna: currentBatch.kode_hex_warna,
+        asalProses: currentBatch.status,
+        detailReject: [{ ukuran: '' as DetailUkuran['ukuran'], jumlah_pcs: pcsReject }],
+        hijab: {
+          model_hijab_id: currentBatch.model_hijab_id!,
+          stok_hijab_id: stokRef.id,
+          ...(currentBatch.warna_id ? { warna_id: currentBatch.warna_id } : {}),
+        },
+        uid: updatedByUid,
+        nama: updatedByNama,
+        attribusi: resolveRejectAttribusi(currentBatch, currentBatch.status),
+      });
+    }
+
     transaction.set(riwayatStokRef, {
       tipe: 'hasil_produksi',
       jumlah: jumlahMasuk,
@@ -1483,11 +1557,13 @@ export async function recordSteamPartialProgress(
           ? Number((stokSnap.data() as { stok_tersedia?: number }).stok_tersedia) || 0
           : 0;
         const stokSesudah = stokSebelum + item.jumlah_pcs;
-        const lot: SumberProduksi = {
-          batch_id: currentBatch.id,
-          jumlah_pcs: item.jumlah_pcs,
-          ...(Object.keys(penugasan).length > 0 ? { penugasan } : {}),
-        };
+        const lots = lotProduksi(
+          currentBatch,
+          item.ukuran,
+          item.jumlah_pcs,
+          currentBatch.detail_ukuran.find((du) => du.ukuran === item.ukuran)?.jumlah_pcs ?? 0,
+          penugasan,
+        );
         if (!stokSnap.exists()) {
           transaction.set(stokRef, {
             model_id: currentBatch.model_id,
@@ -1498,7 +1574,7 @@ export async function recordSteamPartialProgress(
             stok_tersedia: stokSesudah,
             total_masuk: item.jumlah_pcs,
             total_keluar: 0,
-            sumber_produksi: [lot],
+            sumber_produksi: lots,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -1506,7 +1582,7 @@ export async function recordSteamPartialProgress(
           transaction.update(stokRef, {
             stok_tersedia: stokSesudah,
             total_masuk: (Number(stok.total_masuk) || 0) + item.jumlah_pcs,
-            sumber_produksi: appendSumberProduksiLot(stok.sumber_produksi, lot),
+            sumber_produksi: lots.reduce(appendSumberProduksiLot, stok.sumber_produksi ?? []),
             ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
             ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
             updatedAt: serverTimestamp(),
@@ -1655,6 +1731,8 @@ export async function completeBatchProduksi(
     transaction.update(batchRef, {
       status: 'COMPLETED' as StatusBatch,
       pcs_saat_ini: riwayat.pcs_berhasil,
+      kode_batch: kodeBatch(currentBatch),
+      detail_ukuran: detailBerhasil,
       ...(steamWorker ? { 'penugasan.steam': steamWorker } : {}),
       updatedAt: serverTimestamp(),
     });
@@ -1685,13 +1763,13 @@ export async function completeBatchProduksi(
 
       // Lot produksi untuk ukuran ini — dipakai FIFO nanti saat barang keluar
       // supaya laporan bisa menampilkan siapa cutting/jahit/steam-nya.
-      const lot: SumberProduksi = {
-        batch_id: currentBatch.id,
-        jumlah_pcs: item.jumlah_pcs,
-        ...(currentBatch.penugasan || steamWorker
-          ? { penugasan: { ...(currentBatch.penugasan ?? {}), ...(steamWorker ? { steam: steamWorker } : {}) } }
-          : {}),
-      };
+      const lots = lotProduksi(
+        currentBatch,
+        item.ukuran,
+        item.jumlah_pcs,
+        currentBatch.detail_ukuran.find((du) => du.ukuran === item.ukuran)?.jumlah_pcs ?? item.jumlah_pcs,
+        { ...(currentBatch.penugasan ?? {}), ...(steamWorker ? { steam: steamWorker } : {}) },
+      );
 
       if (!stokSnap.exists()) {
         transaction.set(stokRef, {
@@ -1703,7 +1781,7 @@ export async function completeBatchProduksi(
           stok_tersedia: stokSesudah,
           total_masuk: item.jumlah_pcs,
           total_keluar: 0,
-          sumber_produksi: [lot],
+          sumber_produksi: lots,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1711,7 +1789,7 @@ export async function completeBatchProduksi(
         transaction.update(stokRef, {
           stok_tersedia: stokSesudah,
           total_masuk: stok.total_masuk + item.jumlah_pcs,
-          sumber_produksi: appendSumberProduksiLot(stok.sumber_produksi, lot),
+          sumber_produksi: lots.reduce(appendSumberProduksiLot, stok.sumber_produksi ?? []),
           ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
           ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
           updatedAt: serverTimestamp(),
@@ -1786,12 +1864,19 @@ export async function getRiwayatBatchPage(
 export async function deleteBatchProduksi(batchId: string): Promise<void> {
   const batchRef = doc(db, COL, batchId);
 
-  // Batch jahit yang dibuat dari stok potongan dan belum dikerjakan: potongan
+  // Batch dari stok potongan yang belum selesai dijahit: sisa potongannya
   // dikembalikan ke stok. Dokumen stok dicari dulu (query tidak bisa di dalam transaksi).
   const batchAwal = await getBatchById(batchId);
   const potonganRefs = new Map<string, ReturnType<typeof doc>>();
-  const kembalikanPotongan = Boolean(batchAwal?.dari_potongan) && batchAwal?.status === 'CUTTING_DONE';
-  if (batchAwal && kembalikanPotongan) {
+  const belumDijahit = (status?: StatusBatch) => status === 'CUTTING_DONE' || status === 'JAHIT_IN_PROGRESS';
+  const kembalikanPotongan = Boolean(batchAwal?.dari_potongan) && belumDijahit(batchAwal?.status);
+  // Hijab tidak punya ukuran: satu dokumen stok per model+warna, dikunci dengan ''.
+  const hijabId = batchAwal?.jenis_produk === 'hijab' ? batchAwal.model_hijab_id || batchAwal.model_id : null;
+  if (batchAwal && kembalikanPotongan && hijabId) {
+    const snap = await getDocs(query(collection(db, 'stok_potongan'), where('model_hijab_id', '==', hijabId)));
+    const ada = snap.docs.find((item) => (item.data().nama_warna ?? '') === (batchAwal.nama_warna ?? ''));
+    potonganRefs.set('', ada ? ada.ref : doc(db, 'stok_potongan', buildStokPotonganHijabDocId(hijabId, batchAwal.warna_id, batchAwal.nama_warna)));
+  } else if (batchAwal && kembalikanPotongan) {
     for (const du of normalizeDetailUkuran(batchAwal.detail_ukuran)) {
       const q = batchAwal.nama_warna
         ? query(collection(db, 'stok_potongan'), where('model_id', '==', batchAwal.model_id), where('ukuran', 'in', ukuranAliases(du.ukuran)), where('nama_warna', '==', batchAwal.nama_warna))
@@ -1814,6 +1899,10 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
     if (batch.status === 'COMPLETED') {
       throw new Error('Batch yang sudah selesai tidak dapat dihapus');
     }
+    // Kain tidak boleh kembali sementara hasil potongannya tetap ada di stok.
+    if (batch.stok_potongan_synced) {
+      throw new Error('Hasil cutting batch ini sudah masuk stok potongan, batch tidak dapat dihapus. Koreksi lewat menu Stok Potongan.');
+    }
 
     // Kembalikan stok kain untuk batch yang sudah memakai kain, termasuk menunggu cutting.
     const shouldReturnKain = !batch.dari_potongan
@@ -1833,7 +1922,7 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
 
         const stok = kainSnap.data() as { stok_tersedia: number; stok_terpakai: number };
         transaction.update(kainRef, {
-          stok_tersedia: stok.stok_tersedia + kain.jumlah_dipakai,
+          stok_tersedia: bulatStok(stok.stok_tersedia + kain.jumlah_dipakai),
           stok_terpakai: Math.max(0, stok.stok_terpakai - kain.jumlah_dipakai),
           updatedAt: serverTimestamp(),
         });
@@ -1842,7 +1931,7 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
           tipe: 'restock',
           jumlah: kain.jumlah_dipakai,
           stok_sebelum: stok.stok_tersedia,
-          stok_sesudah: stok.stok_tersedia + kain.jumlah_dipakai,
+          stok_sesudah: bulatStok(stok.stok_tersedia + kain.jumlah_dipakai),
           catatan: `Dikembalikan: batch ${batch.nama_model}${batch.nama_warna ? ` (${batch.nama_warna})` : ''} dibatalkan`,
           batch_id: batchId,
           model_id: batch.model_id,
@@ -1853,8 +1942,10 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
       }
     }
 
-    if (batch.dari_potongan && batch.status === 'CUTTING_DONE') {
-      const detail = normalizeDetailUkuran(batch.detail_ukuran);
+    if (batch.dari_potongan && belumDijahit(batch.status)) {
+      const detail = hijabId
+        ? [{ ukuran: '' as DetailUkuran['ukuran'], jumlah_pcs: totalBatchPcs(batch) }]
+        : normalizeDetailUkuran(batch.detail_ukuran);
       const potonganSnaps = await Promise.all(
         detail.map(async (du) => {
           const stokRef = potonganRefs.get(du.ukuran);
@@ -1864,7 +1955,10 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
       );
       for (const { du, stokRef, stokSnap } of potonganSnaps) {
         if (!stokRef) continue;
-        const lots = (batch.sumber_cutting ?? []).filter((lot) => canonicalUkuran(lot.ukuran ?? du.ukuran) === canonicalUkuran(du.ukuran));
+        const lots = hijabId
+          ? batch.sumber_cutting ?? []
+          // Setelah setor parsial hanya lot bagian belakang yang masih di batch ini.
+          : potongLot(batch.sumber_cutting, du.ukuran, du.jumlah_pcs, du.jumlah_pcs);
         if (stokSnap?.exists()) {
           const stok = stokSnap.data() as { stok_tersedia: number; total_terpakai?: number; sumber_cutting?: SumberCutting[] };
           transaction.update(stokRef, {
@@ -1879,7 +1973,9 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
             nama_model: batch.nama_model,
             ...(batch.nama_warna ? { nama_warna: batch.nama_warna } : {}),
             ...(batch.kode_hex_warna ? { kode_hex_warna: batch.kode_hex_warna } : {}),
-            ukuran: canonicalUkuran(du.ukuran),
+            ...(hijabId
+              ? { jenis_produk: 'hijab', model_hijab_id: hijabId, ...(batch.warna_id ? { warna_id: batch.warna_id } : {}) }
+              : { ukuran: canonicalUkuran(du.ukuran) }),
             stok_tersedia: du.jumlah_pcs,
             total_masuk: du.jumlah_pcs,
             total_terpakai: 0,
@@ -1915,6 +2011,10 @@ export async function editKuantitasBatch(
   const batch = await getBatchById(batchId);
   if (!batch) throw new Error('Batch tidak ditemukan');
   if (batch.status === 'COMPLETED') throw new Error('Batch selesai tidak dapat diedit');
+  // Mengubah angka di sini tidak menggeser stok potongan.
+  if (batch.dari_potongan || batch.stok_potongan_synced) {
+    throw new Error('Kuantitas batch ini sudah terikat stok potongan dan tidak dapat diedit');
+  }
 
   const isHijab = batch.jenis_produk === 'hijab';
   const oldTotal = totalBatchPcs(batch);
@@ -2001,7 +2101,7 @@ export async function editKuantitasBatch(
       detail_ukuran: isHijab ? [] : newDetailUkuran,
       ...(isHijab ? { jumlah_target: newTotal } : {}),
       total_pcs: newTotal,
-      ...(isHijab ? { pcs_saat_ini: newTotal } : {}),
+      pcs_saat_ini: newTotal,
       kain_digunakan: newKainDigunakan,
       updatedAt: serverTimestamp(),
     });

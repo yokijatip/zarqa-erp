@@ -116,9 +116,10 @@ test('cutting selesai, order jahit, dan setor parsial punya ID batch', async ({ 
     }, modelName);
   const sebelum = await semua();
   console.log('sebelum setor:', sebelum.join(' ; '));
-  expect(new Set(sebelum.map((d) => d.split(' ')[0])).size).toBe(3);
+  // Order jahit pertama memakai ID cutting, order kedua diberi -2.
+  expect(sebelum.map((d) => d.split(' ')[0]).sort()).toEqual([idCutting, idCutting, `${idCutting}-2`].sort());
   const idJahit = sebelum.find((d) => d.includes(' 3pcs '))!.split(' ')[0];
-  expect(idJahit).not.toBe(idCutting);
+  expect(idJahit).toBe(idCutting);
   await page.screenshot({ path: 'test-results/kode-batch-daftar.png', fullPage: true });
 
   // Setor parsial: pecahannya mendapat ID induk + nomor urut.
@@ -126,7 +127,7 @@ test('cutting selesai, order jahit, dan setor parsial punya ID batch', async ({ 
   await jahit.filter({ has: page.getByText(idJahit, { exact: true }) }).locator('td').first().click();
   await expect(page).toHaveURL(/\/monitor-produksi\/[^/]+$/, { timeout: 15_000 });
   expect(await idBatch(page)).toBe(idJahit);
-  await expect(page.getByText(idCutting, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Asal potongan')).toBeVisible({ timeout: 20_000 });
   await page.screenshot({ path: 'test-results/kode-batch-detail.png', fullPage: true });
   await page.getByRole('button', { name: 'Mulai Jahit', exact: true }).first().click();
   await dialog(page).getByRole('button', { name: 'Mulai Jahit', exact: true }).click();
@@ -136,9 +137,9 @@ test('cutting selesai, order jahit, dan setor parsial punya ID batch', async ({ 
   await setor.getByRole('button', { name: /Setor|Selesaikan|Simpan/i }).last().click();
   await expect(setor).not.toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => (await semua()).length, { timeout: 30_000 }).toBe(4);
-  await expect.poll(async () => (await semua()).join(), { timeout: 30_000 }).toContain(`${idJahit}-2 COMPLETED 1pcs`);
+  await expect.poll(async () => (await semua()).join(), { timeout: 30_000 }).toContain(`${idJahit} COMPLETED 1pcs`);
   const data = await semua();
   console.log(data.join('\n'));
-  expect(new Set(data.map((d) => d.split(' ')[0])).size).toBe(4);
+  expect(new Set(data.map((d) => d.split(' ')[0])).size).toBe(2);
   expect(kenaProduction).toBe(0);
 });

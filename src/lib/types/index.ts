@@ -310,7 +310,9 @@ export interface ModelHijab {
   harga_jual?: number;
   harga_jual_per_kanal?: Record<string, number>;
   harga_produksi?: number;
-  /** Upah steam per pcs hijab. */
+  /** Upah per pcs hijab per divisi. */
+  tarif_cutting?: number;
+  tarif_jahit?: number;
   tarif_steam?: number;
   aktif: boolean;
   createdAt?: Timestamp;
@@ -503,7 +505,12 @@ export interface RejectItem {
   nama_model: string;
   nama_warna?: string;
   kode_hex_warna?: string;
+  /** Kosong untuk hijab (tidak berukuran). */
   ukuran: UkuranBaju;
+  jenis_produk?: 'hijab';
+  model_hijab_id?: string;
+  stok_hijab_id?: string;
+  warna_id?: string;
   jumlah: number; // total reject dicatat pada event ini
   jumlah_diperbaiki: number; // akumulasi sudah diperbaiki & masuk stok barang jadi
   jumlah_gagal: number; // akumulasi discrap / tidak bisa diperbaiki
@@ -728,7 +735,7 @@ export type StokHijabInput = Omit<
   'id' | 'satuan' | 'total_masuk' | 'total_keluar' | 'createdAt' | 'updatedAt'
 >;
 
-export type TipeRiwayatStokHijab = 'stok_awal' | 'restock' | 'hasil_produksi' | 'barang_keluar' | 'batal_keluar' | 'kurangi_manual';
+export type TipeRiwayatStokHijab = 'stok_awal' | 'restock' | 'hasil_produksi' | 'barang_keluar' | 'batal_keluar' | 'kurangi_manual' | 'reject_diperbaiki';
 
 export interface RiwayatStokHijab {
   id?: string;

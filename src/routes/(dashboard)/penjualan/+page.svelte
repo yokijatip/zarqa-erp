@@ -110,22 +110,22 @@
   <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
     <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
       <p class="text-xs font-medium text-gray-500">Penjualan bersih</p>
-      <p class="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalPenjualan)}</p>
+      <p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalPenjualan)}</p>
       <p class="mt-1 text-xs text-gray-500">uang yang diterima setelah biaya admin</p>
     </div>
     <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
       <p class="text-xs font-medium text-gray-500">Biaya admin marketplace</p>
-      <p class="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalBiayaAdmin)}</p>
+      <p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalBiayaAdmin)}</p>
       <p class="mt-1 text-xs text-gray-500">dari penjualan kotor {rupiah(totalBruto)}</p>
     </div>
     <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
       <p class="text-xs font-medium text-gray-500">Order terkirim</p>
-      <p class="mt-2 text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : fmt(rows.length)}</p>
+      <p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : fmt(rows.length)}</p>
       <p class="mt-1 text-xs text-gray-500">{fmt(totalPcs)} pcs keluar</p>
     </div>
     <div class="rounded-xl border p-4 shadow-sm {totalPending > 0 ? 'border-amber-200 bg-amber-50' : 'border-gray-100 bg-white'}">
       <p class="text-xs font-medium {totalPending > 0 ? 'text-amber-800' : 'text-gray-500'}">Pending</p>
-      <p class="mt-2 text-xl font-bold tabular-nums sm:text-2xl {totalPending > 0 ? 'text-amber-900' : 'text-gray-900'}">{loading ? "..." : `${fmt(totalPending)} pcs`}</p>
+      <p class="mt-2 text-lg font-bold tabular-nums sm:text-2xl {totalPending > 0 ? 'text-amber-900' : 'text-gray-900'}">{loading ? "..." : `${fmt(totalPending)} pcs`}</p>
       <p class="mt-1 text-xs {totalPending > 0 ? 'text-amber-800' : 'text-gray-500'}">{totalPending > 0 ? "menunggu stok tersedia" : "tidak ada yang tertunda"}</p>
     </div>
   </div>

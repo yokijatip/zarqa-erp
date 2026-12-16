@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { addWarna, updateWarna, deleteWarna } from "$lib/firebase/warna";
-  import { warnaCache } from "$lib/stores/data-cache.svelte";
+  import { warnaCache, invalidateAllCaches } from "$lib/stores/data-cache.svelte";
   import type { Warna } from "$lib/types";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Table from "$lib/components/ui/table";
@@ -114,6 +114,8 @@
         nama_warna: eNama.trim(),
         kode_hex: eHex,
       });
+      // Nama warna disalin ke banyak koleksi, jadi semua cache basi.
+      invalidateAllCaches();
       openEdit = false;
       showSuccess("Warna berhasil diperbarui.");
       await load(true);

@@ -1,14 +1,18 @@
 <script lang="ts">
+  import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { getBatchListByDateRange } from "$lib/firebase/batch-produksi";
-  import { getRiwayatBarangKeluarByPeriod, getStokBarangJadi } from "$lib/firebase/barang-jadi";
+  import { getStokBarangJadi } from "$lib/firebase/barang-jadi";
   import { getStokKainList } from "$lib/firebase/stok-kain";
+  import { getStokHijabList } from "$lib/firebase/stok-hijab";
   import { getStokPotonganList } from "$lib/firebase/stok-potongan";
   import { getModelBajuList } from "$lib/firebase/model-baju";
   import { getKaryawanList } from "$lib/firebase/karyawan";
-  import { getPembayaranGajiPeriode, type PembayaranGajiRecord } from "$lib/firebase/penggajian";
-  import { getAsetPerusahaan, getSaldoAwalKeuangan, getTransaksiKeuangan, hitungNilaiBukuAset, hitungPenyusutanPeriode, kategoriLabel, transaksiBerdampakLabaRugi } from "$lib/firebase/keuangan";
+  import { type PembayaranGajiRecord } from "$lib/firebase/penggajian";
+  import { hitungNilaiBukuAset, kategoriLabel, transaksiBerdampakLabaRugi } from "$lib/firebase/keuangan";
   import { type DateRange, getPeriodRange } from "$lib/period";
+  import { buildManualLines, buildPayrollLines, buildSalesLines, dalamRentang, filterBaris, gabungkanBaris, hitungGajiRegulerEstimasi, hitungKas, hitungLabaRugi } from "$lib/finance/ledger";
+  import { asetCache, kasGajiCache, kasKeluarCache, kasTransaksiCache, saldoAwalCache, tutupBukuCache } from "$lib/stores/data-cache.svelte";
   import type {
     BarangKeluar,
     BarangKeluarItem,
@@ -17,6 +21,7 @@
     ModelBaju,
     StokBarangJadi,
     StokKain,
+    StokHijab,
     StokPotongan,
     SaldoAwalKeuangan,
     TransaksiKeuangan,
@@ -69,16 +74,22 @@
   let stockChart: Chart | null = null;
 
   let batches = $state<BatchProduksi[]>([]);
-  let barangKeluar = $state<BarangKeluar[]>([]);
   let stokJadi = $state<StokBarangJadi[]>([]);
   let stokKain = $state<StokKain[]>([]);
+  let stokHijab = $state<StokHijab[]>([]);
   let stokPotongan = $state<StokPotongan[]>([]);
   let models = $state<ModelBaju[]>([]);
-  let transaksi = $state<TransaksiKeuangan[]>([]);
-  let gaji = $state<PembayaranGajiRecord[]>([]);
   let karyawan = $state<UserProfile[]>([]);
   let aset = $state<AsetPerusahaan[]>([]);
   let saldoAwal = $state<SaldoAwalKeuangan | null>(null);
+  // Data semua waktu (cache bersama Keuangan) supaya saldo kas terbawa antar periode.
+  let barangKeluarSemua = $state<BarangKeluar[]>([]);
+  let transaksiSemua = $state<TransaksiKeuangan[]>([]);
+  let gajiSemua = $state<PembayaranGajiRecord[]>([]);
+  let tutupBuku = $state<Awaited<ReturnType<typeof tutupBukuCache.get>>>([]);
+  const barangKeluar = $derived(barangKeluarSemua.filter((item) => dalamRentang(toDate(item.tanggal_keluar), dateRange)));
+  const transaksi = $derived(transaksiSemua.filter((item) => dalamRentang(toDate(item.tanggal), dateRange)));
+  const gaji = $derived(gajiSemua.filter((item) => dalamRentang(toDate(item.created_at ?? item.periode_end), dateRange)));
 
   const tabs = [
     { id: "keuangan", label: "Laporan Keuangan", icon: WalletIcon },
@@ -137,9 +148,9 @@
 
   function compactRupiah(value: number): string {
     const amount = Number(value) || 0;
-    if (Math.abs(amount) >= 1_000_000_000) return `Rp${(amount / 1_000_000_000).toFixed(1)} M`;
-    if (Math.abs(amount) >= 1_000_000) return `Rp${(amount / 1_000_000).toFixed(1)} jt`;
-    if (Math.abs(amount) >= 1_000) return `Rp${(amount / 1_000).toFixed(0)} rb`;
+    if (Math.abs(amount) >= 1_000_000_000) return `${amount < 0 ? "-" : ""}Rp${(Math.abs(amount) / 1_000_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} M`;
+    if (Math.abs(amount) >= 1_000_000) return `${amount < 0 ? "-" : ""}Rp${(Math.abs(amount) / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} jt`;
+    if (Math.abs(amount) >= 1_000) return `${amount < 0 ? "-" : ""}Rp${(Math.abs(amount) / 1_000).toLocaleString("id-ID", { maximumFractionDigits: 0 })} rb`;
     return `Rp${amount.toLocaleString("id-ID")}`;
   }
 
@@ -191,8 +202,9 @@
       const items = normalizeItems(keluar);
       let pcsKeluar = 0;
       let pcsPending = 0;
-      let nilaiJual = 0;
-      let hppList = 0;
+      const baris = buildSalesLines([keluar], models)[0];
+      const nilaiJual = baris?.nominal ?? 0;
+      const hppList = baris?.hpp ?? 0;
       const modelsSet = new Set<string>();
       const colorsSet = new Set<string>();
 
@@ -203,13 +215,7 @@
           pcsPending += item.total_pcs;
           continue;
         }
-        const model = modelMap.get(item.model_id) ?? modelNameMap.get(item.nama_model.toLowerCase());
         pcsKeluar += item.total_pcs;
-        nilaiJual += item.detail_keluar.reduce(
-          (sum, detail) => sum + detail.jumlah_pcs * (detail.harga_jual && detail.harga_jual > 0 ? detail.harga_jual : hargaJualUntukUkuran(model, detail.ukuran)),
-          0,
-        );
-        hppList += item.detail_keluar.reduce((sum, detail) => sum + detail.jumlah_pcs * hargaProduksiUntukUkuran(model, detail.ukuran), 0);
       }
 
       return {
@@ -246,14 +252,15 @@
       ? ["kepala_cutting", "kepala_jahit", "kepala_steam"].includes(employee.role)
       : ["Cutting", "Jahit", "Steam"].includes(item.divisi);
   };
-  const gajiRegulerTerbayar = $derived(gaji.filter((item) => !isGajiProduksi(item)).reduce((s, item) => s + item.total_gaji, 0));
-  const penyusutanAset = $derived(aset.reduce((sum, item) => sum + hitungPenyusutanPeriode(item, dateRange), 0));
+  const allLines = $derived(gabungkanBaris(buildSalesLines(barangKeluarSemua, models), buildManualLines(transaksiSemua), buildPayrollLines(gajiSemua)));
+  const laba = $derived(hitungLabaRugi(filterBaris(allLines, dateRange), dateRange, aset, hitungGajiRegulerEstimasi(karyawan, dateRange)));
+  const kas = $derived(hitungKas(allLines, dateRange, { saldoAwal, tutupBuku }));
+  const penyusutanAset = $derived(laba.penyusutan);
   const labaKotor = $derived(penjualan - hpp);
-  const labaBersih = $derived(labaKotor + pemasukanManual - pengeluaranManual - gajiRegulerTerbayar - penyusutanAset);
-  const saldoAwalKas = $derived.by(() => {
-    const tanggal = saldoAwal?.tanggal ? toDate(saldoAwal.tanggal) : null;
-    return tanggal && tanggal <= (dateRange?.end ?? new Date()) ? saldoAwal?.saldo_kas ?? 0 : 0;
-  });
+  const labaBersih = $derived(laba.labaBersih);
+  const saldoAwalKas = $derived(kas.saldoAwal);
+  // Termasuk estimasi gaji reguler yang belum dibayar, sama seperti di Keuangan.
+  const gajiRegulerTerbayar = $derived(laba.totalBebanGaji);
   const modalAwal = $derived.by(() => {
     const tanggal = saldoAwal?.tanggal ? toDate(saldoAwal.tanggal) : null;
     return tanggal && tanggal <= (dateRange?.end ?? new Date()) ? saldoAwal?.modal_awal ?? 0 : 0;
@@ -279,14 +286,15 @@
   const kasMasuk = $derived(kasMasukPenjualan + kasMasukManual);
   const kasKeluar = $derived(kasPengeluaranOperasional + kasPembelianPersediaan + kasPembelianAset + kasGajiProduksi + kasGajiReguler);
   const kasBersihPeriode = $derived(kasMasuk - kasKeluar);
-  const kasBersih = $derived(saldoAwalKas + kasBersihPeriode);
+  const kasBersih = $derived(kas.saldoAkhir);
   const nilaiAset = $derived(aset.reduce((sum, item) => sum + hitungNilaiBukuAset(item), 0));
   const nilaiPersediaanKain = $derived(stokKain.reduce((sum, item) => sum + item.stok_tersedia * (item.harga_per_unit ?? 0), 0));
+  const nilaiPersediaanHijab = $derived(stokHijab.reduce((sum, item) => sum + item.stok_tersedia * (item.harga_per_unit ?? 0), 0));
   const stokJadiPcs = $derived(stokJadi.reduce((s, item) => s + item.stok_tersedia, 0));
   const stokPotonganPcs = $derived(stokPotongan.reduce((s, item) => s + item.stok_tersedia, 0));
   const stokKainTotal = $derived(stokKain.reduce((s, item) => s + item.stok_tersedia, 0));
-  const nilaiGudang = $derived(stokJadi.reduce((s, item) => s + item.stok_tersedia * hargaProduksiUntukUkuran(modelMap.get(item.model_id), item.ukuran), 0));
-  const totalAset = $derived(kasBersih + nilaiAset + nilaiGudang + nilaiPersediaanKain);
+  const nilaiGudang = $derived(stokJadi.reduce((s, item) => s + item.stok_tersedia * hargaProduksiUntukUkuran(modelMap.get(item.model_id) ?? modelNameMap.get(item.nama_model.toLowerCase()), item.ukuran), 0));
+  const totalAset = $derived(kasBersih + nilaiAset + nilaiGudang + nilaiPersediaanKain + nilaiPersediaanHijab);
 
   const incomeRows = $derived.by<MoneyRow[]>(() => {
     const map = new Map<string, number>();
@@ -298,7 +306,7 @@
     return [...map.entries()].map(([label, value], index) => ({
       label,
       value,
-      color: ["#16a34a", "#2563eb", "#0d9488", "#7c3aed"][index % 4],
+      color: ["#2f7d4f", "#2d4a9a", "#2f7d4f", "#1d2b53"][index % 4],
     })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value);
   });
 
@@ -314,7 +322,7 @@
     return [...map.entries()].map(([label, value], index) => ({
       label,
       value,
-      color: ["#dc2626", "#ea580c", "#ca8a04", "#9333ea", "#475569"][index % 5],
+      color: ["#b3382c", "#8a4b2a", "#9a6a0c", "#c79a62", "#6b6f7e"][index % 5],
     })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value);
   });
 
@@ -363,6 +371,7 @@
   const stockValueRows = $derived([
     { label: "Barang jadi", value: nilaiGudang },
     { label: "Kain", value: nilaiPersediaanKain },
+    { label: "Hijab", value: nilaiPersediaanHijab },
     { label: "Aset tetap", value: nilaiAset },
   ]);
 
@@ -449,25 +458,27 @@
     detail: item.detail_per_model.map((d) => `${d.nama_model}: ${d.total_pcs} pcs`).join(", "),
   })));
 
-  async function load() {
+  async function load(force = false) {
     loading = true;
     errorMsg = null;
     barangKeluarPage = 1;
     try {
       const from = dateRange?.start ?? new Date(0);
       const to = dateRange?.end ?? new Date();
-      [batches, barangKeluar, stokJadi, stokKain, stokPotongan, models, transaksi, gaji, karyawan, aset, saldoAwal] = await Promise.all([
+      [batches, barangKeluarSemua, stokJadi, stokKain, stokHijab, stokPotongan, models, transaksiSemua, gajiSemua, karyawan, aset, saldoAwal, tutupBuku] = await Promise.all([
         getBatchListByDateRange(from, to),
-        getRiwayatBarangKeluarByPeriod(dateRange),
+        kasKeluarCache.get(force),
         getStokBarangJadi(),
         getStokKainList(),
+        getStokHijabList(),
         getStokPotonganList(),
         getModelBajuList(false),
-        getTransaksiKeuangan(dateRange),
-        getPembayaranGajiPeriode(dateRange),
+        kasTransaksiCache.get(force),
+        kasGajiCache.get(force),
         getKaryawanList(),
-        getAsetPerusahaan(),
-        getSaldoAwalKeuangan(),
+        asetCache.get(force),
+        saldoAwalCache.get(force),
+        tutupBukuCache.get(force),
       ]);
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : "Gagal memuat laporan.";
@@ -489,7 +500,7 @@
         datasets: [{
           label: "Nilai",
           data: values,
-          backgroundColor: ["#16a34a", "#f97316", "#dc2626", "#2563eb", "#a855f7", labaBersih >= 0 ? "#111827" : "#b91c1c"],
+          backgroundColor: ["#2f7d4f", "#8a4b2a", "#b3382c", "#2d4a9a", "#c79a62", labaBersih >= 0 ? "#1d2b53" : "#b3382c"],
           borderRadius: 5,
         }],
       },
@@ -564,8 +575,8 @@
       data: {
         labels: rows.map((row) => row.date.toLocaleDateString("id-ID", { day: "2-digit", month: "short" })),
         datasets: [
-          { label: "Kas masuk", data: rows.map((row) => row.masuk), borderColor: "#16a34a", backgroundColor: "rgba(22, 163, 74, 0.12)", fill: true, tension: 0.3, pointRadius: 3 },
-          { label: "Kas keluar", data: rows.map((row) => row.keluar), borderColor: "#dc2626", backgroundColor: "rgba(220, 38, 38, 0.08)", fill: true, tension: 0.3, pointRadius: 3 },
+          { label: "Kas masuk", data: rows.map((row) => row.masuk), borderColor: "#2f7d4f", backgroundColor: "rgba(47, 125, 79, 0.12)", fill: true, tension: 0.3, pointRadius: 3 },
+          { label: "Kas keluar", data: rows.map((row) => row.keluar), borderColor: "#b3382c", backgroundColor: "rgba(179, 56, 44, 0.08)", fill: true, tension: 0.3, pointRadius: 3 },
         ],
       },
       options: {
@@ -591,7 +602,7 @@
       type: "bar",
       data: {
         labels: rows.map((row) => row.status),
-        datasets: [{ label: "Batch", data: rows.map((row) => row.batch), backgroundColor: "#f97316", borderRadius: 5, barThickness: 24 }],
+        datasets: [{ label: "Batch", data: rows.map((row) => row.batch), backgroundColor: "#8a4b2a", borderRadius: 5, barThickness: 24 }],
       },
       options: {
         indexAxis: "y",
@@ -616,7 +627,7 @@
       type: "bar",
       data: {
         labels: rows.map((row) => row.tujuan),
-        datasets: [{ label: "PCS keluar", data: rows.map((row) => row.pcs), backgroundColor: "#2563eb", borderRadius: 5, barThickness: 24 }],
+        datasets: [{ label: "PCS keluar", data: rows.map((row) => row.pcs), backgroundColor: "#2d4a9a", borderRadius: 5, barThickness: 24 }],
       },
       options: {
         indexAxis: "y",
@@ -641,7 +652,7 @@
       type: "bar",
       data: {
         labels: rows.map((row) => row.label),
-        datasets: [{ label: "Nilai", data: rows.map((row) => row.value), backgroundColor: ["#0d9488", "#06b6d4", "#7c3aed"], borderRadius: 5, barThickness: 32 }],
+        datasets: [{ label: "Nilai", data: rows.map((row) => row.value), backgroundColor: ["#2f7d4f", "#2d4a9a", "#9a6a0c", "#1d2b53"], borderRadius: 5, barThickness: 32 }],
       },
       options: {
         responsive: true,
@@ -708,6 +719,7 @@
             ["Perubahan kas periode", rupiah(kasBersihPeriode)],
             ["Saldo kas akhir", rupiah(kasBersih)],
             ["Nilai gudang barang jadi", rupiah(nilaiGudang)],
+            ["Nilai persediaan hijab", rupiah(nilaiPersediaanHijab)],
           ],
         );
         appendTable(
@@ -763,7 +775,7 @@
       }
 
       footerHalaman(doc);
-      doc.save(`laporan-${exportSection}-${new Date().toISOString().slice(0, 10)}.pdf`);
+      doc.save(`laporan-${exportSection}-${tanggalLokal()}.pdf`);
     } finally {
       exporting = false;
     }
@@ -782,7 +794,7 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <PeriodSelector bind:dateRange defaultPeriod="bulan_ini" />
-      <Button variant="outline" onclick={load} disabled={loading}>
+      <Button variant="outline" onclick={() => load(true)} disabled={loading}>
         <RefreshCwIcon class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
         Refresh
       </Button>
@@ -808,7 +820,7 @@
     <StatCard title="Laba Kotor" value={rupiah(labaKotor)} icon={TrendingUpIcon} {loading} footerSubtext="penjualan dikurangi HPP" />
     <StatCard title="Laba Bersih" value={rupiah(labaBersih)} icon={WalletIcon} {loading} footerSubtext="estimasi tutup buku" class={labaBersih < 0 ? "border-red-200 bg-red-50" : ""} valueClass={labaBersih < 0 ? "text-red-600" : ""} />
     <StatCard title="Saldo Kas Akhir" value={rupiah(kasBersih)} icon={WalletIcon} {loading} footerSubtext="saldo awal + perubahan kas periode" class={kasBersih < 0 ? "border-red-200 bg-red-50" : ""} valueClass={kasBersih < 0 ? "text-red-600" : ""} />
-    <StatCard title="Nilai Persediaan" value={rupiah(nilaiGudang + nilaiPersediaanKain)} icon={BoxesIcon} {loading} footerSubtext={`${stokJadiPcs} pcs jadi / ${stokKainTotal.toLocaleString("id-ID")} kain`} />
+    <StatCard title="Nilai Persediaan" value={rupiah(nilaiGudang + nilaiPersediaanKain + nilaiPersediaanHijab)} icon={BoxesIcon} {loading} footerSubtext={`${stokJadiPcs} pcs jadi / ${stokKainTotal.toLocaleString("id-ID")} kain`} />
   </div>
 
   <div class="flex flex-wrap gap-2 rounded-xl border border-gray-100 bg-white p-2 shadow-sm">
@@ -946,6 +958,7 @@
           <div class="flex justify-between px-4 py-3 text-sm"><span>Saldo kas akhir</span><strong>{rupiah(kasBersih)}</strong></div>
           <div class="flex justify-between px-4 py-3 text-sm"><span>Persediaan barang jadi</span><strong>{rupiah(nilaiGudang)}</strong></div>
           <div class="flex justify-between px-4 py-3 text-sm"><span>Persediaan kain</span><strong>{rupiah(nilaiPersediaanKain)}</strong></div>
+          <div class="flex justify-between px-4 py-3 text-sm"><span>Persediaan hijab</span><strong>{rupiah(nilaiPersediaanHijab)}</strong></div>
           <div class="flex justify-between px-4 py-3 text-sm"><span>Aset tetap</span><strong>{rupiah(nilaiAset)}</strong></div>
           <div class="flex justify-between bg-gray-50 px-4 py-3 text-sm"><span class="font-semibold">Total aset</span><strong>{rupiah(totalAset)}</strong></div>
         </div>

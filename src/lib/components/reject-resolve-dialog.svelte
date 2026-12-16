@@ -64,7 +64,7 @@
     const jumlah = Number(jumlahInput[item.id]) || 0;
     const sisa = sisaOf(item);
     if (jumlah <= 0 || jumlah > sisa) {
-      error = `Jumlah untuk ukuran ${item.ukuran} harus antara 1–${sisa} pcs`;
+      error = `Jumlah untuk ${item.jenis_produk === "hijab" ? "hijab" : `ukuran ${item.ukuran}`} harus antara 1–${sisa} pcs`;
       return;
     }
     savingId = item.id;
@@ -122,7 +122,7 @@
           <div class="rounded-lg border border-red-200 bg-red-50/50 p-3">
             <div class="flex items-center justify-between">
               <p class="text-sm font-semibold text-gray-800">
-                Ukuran {item.ukuran}
+                {item.jenis_produk === "hijab" ? "Hijab" : `Ukuran ${item.ukuran}`}
               </p>
               <p class="text-xs text-red-600">
                 Sisa {sisaOf(item)} / {item.jumlah} pcs
@@ -189,7 +189,7 @@
               <div
                 class="mb-1.5 flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50 px-3 py-2"
               >
-                <p class="text-xs text-gray-600">Ukuran {item.ukuran}</p>
+                <p class="text-xs text-gray-600">{item.jenis_produk === "hijab" ? "Hijab" : `Ukuran ${item.ukuran}`}</p>
                 <p class="text-xs text-gray-500">
                   {#if item.jumlah_diperbaiki > 0}
                     <span class="text-emerald-600"

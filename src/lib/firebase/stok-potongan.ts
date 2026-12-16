@@ -1,4 +1,5 @@
 // src/lib/firebase/stok-potongan.ts
+import { consumeSumberCuttingLots } from './batch-produksi';
 import {
   collection, doc, getDocs,
   serverTimestamp, runTransaction,
@@ -184,6 +185,8 @@ export async function koreksiStokPotongan(
       stok_tersedia: jumlahBaru,
       ...(selisih > 0 ? { total_masuk: data.total_masuk + selisih } : {}),
       ...(selisih < 0 ? { total_terpakai: data.total_terpakai + Math.abs(selisih) } : {}),
+      // Potongan yang dikoreksi turun juga keluar dari antrean asal cutting.
+      ...(selisih < 0 ? { sumber_cutting: consumeSumberCuttingLots(data.sumber_cutting, -selisih).remaining } : {}),
       updatedAt: serverTimestamp(),
     });
   });
