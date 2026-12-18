@@ -5,6 +5,7 @@ import {
   query, orderBy, where, limit, Timestamp, type Transaction,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, ukuranAliases, getStokHijabIdUntukWarna, resolveStokHijabIdUntukWarna, type StokBarangJadi, type BarangKeluar, type BarangKeluarInput, type RiwayatBarangJadi, type TipeRiwayatBarangJadi, type SumberProduksi, type BatchProduksi, type BarangKeluarItem, type DetailKeluar, type StokHijab, type KomponenVarianPenjualan, type ModelBaju, type ModelHijab } from '$lib/types';
 import { pastikanPeriodeTerbuka } from './keuangan';
@@ -238,7 +239,7 @@ export function consumeSumberProduksiLots(
 // Ambil semua stok barang jadi
 export async function getStokBarangJadi(): Promise<StokBarangJadi[]> {
   const q = query(collection(db, COL_JADI), orderBy('nama_model'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return mergeLegacySizes(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as StokBarangJadi));
 }
 
@@ -859,13 +860,14 @@ export async function getRiwayatKeluarByModel(modelId: string): Promise<BarangKe
 export async function getRiwayatBarangKeluar(): Promise<BarangKeluar[]> {
   const since = new Date();
   since.setDate(since.getDate() - 30);
+  since.setHours(0, 0, 0, 0); // query harus sama persis agar listener dipakai ulang
   const q = query(
     collection(db, COL_KELUAR),
     where('tanggal_keluar', '>=', Timestamp.fromDate(since)),
     orderBy('tanggal_keluar', 'desc'),
     limit(200),
   );
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => normalizeBarangKeluarSnapshot(d.id, d.data()));
 }
 
@@ -886,7 +888,7 @@ export async function getRiwayatBarangKeluarByPeriod(
         collection(db, COL_KELUAR),
         orderBy('tanggal_keluar', 'desc'),
       );
-  const snap = await getDocs(q);
+  const snap = await (range ? getDocs(q) : liveDocs(q));
   return snap.docs.map((d) => normalizeBarangKeluarSnapshot(d.id, d.data()));
 }
 

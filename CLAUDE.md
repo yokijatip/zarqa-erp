@@ -109,6 +109,7 @@ Repo ini **tidak punya** Cloud Functions, security rules Firestore, maupun kode 
 
 - `auth.store.ts` — `currentUser`, `userRole`, dan derived akses: `isAdmin`, `isGudangAccess`, `isProduksiAccess`, `isKaryawanManager`, `isOwner` (harga/tarif produksi hanya terlihat owner)
 - `data-cache.svelte.ts` — cache in-memory per koleksi (`createCache<T>(fetcher, staleSec)`, `.get(force?)`, `.invalidate()`, `.set()`). Instance baru → daftarkan di `invalidateAllCaches()`. Setelah mutasi, invalidate cache terkait.
+- Hemat kuota baca: fungsi daftar (tanpa rentang tanggal) memakai `liveDocs()` (`firebase/live.ts`, listener + cache disk), bukan `getDocs`. Jangan dipakai di logika simpan; setelah mutasi panggil `invalidate()` cache (atau `segarkan()`).
 - `batch.store.ts`, `stok-kain.store.ts`, `display.store.ts`, `locale.store.ts`, `notification.store.ts` (preferensi lokal via localStorage)
 
 ### Tipe (`src/lib/types/index.ts`)

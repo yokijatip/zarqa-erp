@@ -1,6 +1,6 @@
 // src/lib/firebase/config.ts
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { getStorage } from 'firebase/storage';
 
@@ -23,9 +23,14 @@ const firebaseConfig = {
 };
 
 // Hindari inisialisasi ulang saat hot reload di development
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+const baru = getApps().length === 0;
+const app = baru ? initializeApp(firebaseConfig) : getApp();
 
-export const db = getFirestore(app);
+// Cache di disk: listener yang dipasang ulang (mis. setelah reload, < 30 menit)
+// hanya ditagih untuk dokumen yang berubah.
+export const db = baru
+  ? initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) })
+  : getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export default app;

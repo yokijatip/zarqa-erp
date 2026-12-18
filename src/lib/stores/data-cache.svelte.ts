@@ -11,6 +11,7 @@
  *   const data = await batchCache.get(true);   // force refetch
  */
 
+import { segarkan } from '$lib/firebase/live';
 import { getBatchList } from '$lib/firebase/batch-produksi';
 import { getStokKainList } from '$lib/firebase/stok-kain';
 import { getStokBarangJadi, getRiwayatBarangKeluar, getRiwayatBarangKeluarByPeriod } from '$lib/firebase/barang-jadi';
@@ -42,6 +43,7 @@ function createCache<T>(fetcher: () => Promise<T>, staleSec: number) {
   async function get(force = false): Promise<T> {
     // Cache hit — kembalikan data langsung tanpa Firebase call
     if (!force && isFresh()) return _data as T;
+    if (force) segarkan();
 
     _loading = true;
     _error = null;
@@ -60,6 +62,7 @@ function createCache<T>(fetcher: () => Promise<T>, staleSec: number) {
   /** Tandai data sebagai stale — fetch berikutnya akan ke Firestore */
   function invalidate(): void {
     _fetchedAt = null;
+    segarkan();
   }
 
   /** Update data di cache tanpa fetch ulang (misal setelah mutasi) */

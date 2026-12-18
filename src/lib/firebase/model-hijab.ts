@@ -12,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type CursorPage, type FirestoreCursor } from './pagination';
 import type { ModelHijab, ModelHijabInput } from '$lib/types';
 
@@ -45,7 +46,7 @@ export async function getModelHijabList(hanyaAktif = true): Promise<ModelHijab[]
     // Filter aktif tidak digabung dengan orderBy agar tidak membutuhkan composite index.
     ? query(collection(db, COL), where('aktif', '==', true))
     : query(collection(db, COL), orderBy('nama_hijab'));
-  const snap = await getDocs(base);
+  const snap = await liveDocs(base);
   return sortModels(snap.docs.map((item) => normalizeModel({ id: item.id, ...item.data() } as ModelHijab)));
 }
 

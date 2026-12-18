@@ -6,6 +6,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs, segarkan } from './live';
 import { pastikanPeriodeTerbuka } from './keuangan';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type { StokKain, StokKainInput, Warna, RiwayatStokKain } from '$lib/types';
@@ -45,7 +46,7 @@ function transaksiBahanBakuPayload(data: PembelianKainKeuangan) {
 // Ambil semua stok kain (sekali fetch)
 export async function getStokKainList(): Promise<StokKain[]> {
   const q = query(collection(db, COL), orderBy('nama_kain'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as StokKain);
 }
 
@@ -77,6 +78,7 @@ export async function getStokKainById(id: string): Promise<StokKain | null> {
 // Tambah jenis kain baru
 async function pastikanKainUnik(nama: string, warnaId: string | undefined, kecualiId?: string): Promise<void> {
   const kunci = nama.trim().toLowerCase();
+  segarkan(); // cek sebelum simpan harus data server terbaru
   const kembar = (await getStokKainList()).find(
     (k) => k.id !== kecualiId && k.nama_kain.trim().toLowerCase() === kunci && (k.warna_id ?? '') === (warnaId ?? ''),
   );

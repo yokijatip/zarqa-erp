@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { catatBarangKeluar } from "$lib/firebase/barang-jadi";
   import { getKanalPenjualan } from "$lib/firebase/penjualan";
@@ -621,8 +621,9 @@
     }
   }
 
+  // load() membaca state cache; tanpa untrack tiap fetch selesai memicu load lagi.
   $effect(() => {
-    load();
+    untrack(() => load());
   });
 
   onMount(loadImportDraft);

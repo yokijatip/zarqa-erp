@@ -12,6 +12,7 @@ import { tanggalLokal } from '$lib/utils';
 import { tercakupPembayaran } from '$lib/gaji-tercakup';
 import { pastikanPeriodeTerbuka } from './keuangan';
 import { db } from './config';
+import { liveDocs } from './live';
 import { consumeSumberCuttingLots } from './batch-produksi';
 import { getKaryawanList } from './karyawan';
 import { getPekerjaanSteamPeriode } from './pekerjaan-steam';
@@ -107,11 +108,14 @@ function dedupeJahitFinalizationEvents(events: RiwayatEvent[]): RiwayatEvent[] {
 async function getRejectRepairEvents(
   range: { start: Date; end: Date } | null,
 ): Promise<RiwayatEvent[]> {
-  const rejectSnap = await getDocs(collection(db, 'reject_items'));
+  // Dua query utuh lewat listener: tidak ada lagi satu query per reject.
+  const [rejectSnap, resolusiSemua] = await Promise.all([
+    liveDocs(collection(db, 'reject_items')),
+    liveDocs(collectionGroup(db, 'riwayat_resolusi')),
+  ]);
   const events: RiwayatEvent[] = [];
 
-  await Promise.all(
-    rejectSnap.docs.map(async (rejectDoc) => {
+  rejectSnap.docs.forEach((rejectDoc) => {
       const reject = rejectDoc.data() as {
         batch_id?: string;
         asal_proses?: StatusBatch;
@@ -125,10 +129,8 @@ async function getRejectRepairEvents(
       const divisi: DivisiProduksi | null = asal.startsWith('STEAM') ? 'Steam' : asal.startsWith('JAHIT') ? 'Jahit' : null;
       if (!divisi) return;
 
-      const resolusiSnap = await getDocs(
-        collection(db, 'reject_items', rejectDoc.id, 'riwayat_resolusi'),
-      );
-      for (const resolusiDoc of resolusiSnap.docs) {
+      const resolusiDocs = resolusiSemua.docs.filter((d) => d.ref.parent.parent?.id === rejectDoc.id);
+      for (const resolusiDoc of resolusiDocs) {
         const resolusi = resolusiDoc.data() as {
           aksi?: string;
           jumlah?: number;
@@ -157,8 +159,7 @@ async function getRejectRepairEvents(
           sumber: 'reject_diperbaiki',
         });
       }
-    }),
-  );
+  });
 
   return events;
 }
@@ -670,7 +671,7 @@ export async function getPembayaranGajiPeriode(
   range: { start: Date; end: Date } | null
 ): Promise<PembayaranGajiRecord[]> {
   const colRef = collection(db, 'pembayaran_gaji');
-  const snap = await getDocs(colRef);
+  const snap = await liveDocs(colRef);
   const result: PembayaranGajiRecord[] = [];
 
   snap.docs.forEach((docSnap) => {

@@ -1,5 +1,6 @@
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, Timestamp, where } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { tercakupPembayaran, type PembayaranPeriode } from '$lib/gaji-tercakup';
 import type { PekerjaanSteam } from '$lib/types';
 
@@ -71,15 +72,15 @@ export async function hapusPekerjaanSteam(id: string): Promise<void> {
 export async function getPekerjaanSteamPeriode(
   range: { start: Date; end: Date } | null = null,
 ): Promise<PekerjaanSteam[]> {
-  const snap = await getDocs(collection(db, COL));
+  const snap = range
+    ? await getDocs(query(
+        collection(db, COL),
+        where('timestamp', '>=', Timestamp.fromDate(range.start)),
+        where('timestamp', '<=', Timestamp.fromDate(range.end)),
+      ))
+    : await liveDocs(collection(db, COL));
   return snap.docs
     .map((item) => ({ id: item.id, ...item.data() }) as PekerjaanSteam)
-    .filter((item) => {
-      if (!range) return true;
-      const raw = item.timestamp;
-      const timestamp = raw?.toDate ? raw.toDate() : raw ? new Date(raw as any) : null;
-      return !!timestamp && timestamp >= range.start && timestamp <= range.end;
-    })
     .sort((a, b) => {
       const ta = a.timestamp?.toMillis?.() ?? 0;
       const tb = b.timestamp?.toMillis?.() ?? 0;

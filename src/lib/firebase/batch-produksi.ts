@@ -11,6 +11,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { createRejectItemsInTransaction } from './reject-items';
 import { appendSumberProduksiLot } from './barang-jadi';
@@ -636,7 +637,7 @@ export async function getBatchList(status?: StatusBatch): Promise<BatchProduksi[
   const q = status
     ? query(collection(db, COL), where('status', '==', status), orderBy('createdAt', 'desc'))
     : query(collection(db, COL), orderBy('createdAt', 'desc'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => normalizeBatchSnapshot(d.id, d.data()));
 }
 

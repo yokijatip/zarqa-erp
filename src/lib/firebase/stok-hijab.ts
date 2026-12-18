@@ -12,6 +12,7 @@ import {
   orderBy,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type CursorPage, type FirestoreCursor } from './pagination';
 import type { RiwayatStokHijab, StokHijab, StokHijabInput } from '$lib/types';
 
@@ -48,7 +49,7 @@ function pembelianKeuanganPayload(data: PembelianHijabKeuangan) {
 }
 
 export async function getStokHijabList(): Promise<StokHijab[]> {
-  const snap = await getDocs(query(collection(db, COL), orderBy('nama_hijab')));
+  const snap = await liveDocs(query(collection(db, COL), orderBy('nama_hijab')));
   return snap.docs.map((item) => ({ id: item.id, ...item.data() }) as StokHijab);
 }
 

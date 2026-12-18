@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { page } from "$app/stores";
   import { goto } from "$app/navigation";
   import { getRiwayatBarangKeluarByPeriod, prosesPendingBarangKeluar, batalItemBarangKeluar, returBarangKeluarItem } from "$lib/firebase/barang-jadi";
@@ -193,10 +194,11 @@
     win.print();
   }
 
+  // load() membaca state cache; tanpa untrack tiap fetch selesai memicu load lagi.
   $effect(() => {
     dateRange;
     currentPage = 1;
-    load();
+    untrack(() => load());
   });
 </script>
 

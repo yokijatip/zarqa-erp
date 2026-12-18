@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
   import { getBatchListByDateRange } from "$lib/firebase/batch-produksi";
@@ -781,8 +782,10 @@
     }
   }
 
+  // load() membaca state cache; tanpa untrack tiap fetch selesai memicu load lagi.
   $effect(() => {
-    load();
+    dateRange;
+    untrack(() => load());
   });
 </script>
 

@@ -9,6 +9,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type { MasterKain, MasterKainInput } from '$lib/types';
 
@@ -20,7 +21,7 @@ function normalizeNamaKain(nama: string): string {
 
 export async function getMasterKainList(): Promise<MasterKain[]> {
   const q = query(collection(db, COL), orderBy('nama_kain', 'asc'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as MasterKain));
 }
 

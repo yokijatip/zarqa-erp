@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { batasTutupBuku } from '$lib/finance/ledger';
 import { db } from './config';
+import { liveDocs, segarkan } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type {
   AsetPerusahaan,
@@ -303,7 +304,7 @@ export async function getTransaksiKeuangan(
       )
     : query(collection(db, COL), orderBy('tanggal', 'desc'));
 
-  const snap = await getDocs(q);
+  const snap = await (range ? getDocs(q) : liveDocs(q));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as TransaksiKeuangan);
 }
 
@@ -330,7 +331,7 @@ export async function getTransaksiKeuanganPage(
 }
 
 export async function getSaldoAwalKeuangan(): Promise<SaldoAwalKeuangan | null> {
-  const snap = await getDocs(query(collection(db, COL_SALDO_AWAL), orderBy('tanggal', 'desc'), limit(1)));
+  const snap = await liveDocs(query(collection(db, COL_SALDO_AWAL), orderBy('tanggal', 'desc'), limit(1)));
   if (snap.empty) return null;
   const item = snap.docs[0];
   return { id: item.id, ...item.data() } as SaldoAwalKeuangan;
@@ -360,6 +361,7 @@ export async function saveSaldoAwalKeuangan(data: SaldoAwalKeuanganInput, id?: s
     await updateDoc(doc(db, COL_SALDO_AWAL, id), payload);
     return id;
   }
+  segarkan(); // cek sebelum simpan harus data server terbaru
   const existing = await getSaldoAwalKeuangan();
   if (existing) {
     await updateDoc(doc(db, COL_SALDO_AWAL, existing.id), payload);
@@ -375,7 +377,7 @@ export async function deleteSaldoAwalKeuangan(id: string): Promise<void> {
 }
 
 export async function getTutupBukuTahunanList(): Promise<TutupBukuTahunan[]> {
-  const snap = await getDocs(query(collection(db, COL_TUTUP_BUKU), orderBy('tahun', 'desc')));
+  const snap = await liveDocs(query(collection(db, COL_TUTUP_BUKU), orderBy('tahun', 'desc')));
   return snap.docs.map((item) => ({ id: item.id, ...item.data() }) as TutupBukuTahunan);
 }
 
@@ -646,7 +648,7 @@ export async function deleteAsetPerusahaan(id: string): Promise<void> {
 }
 
 export async function getAsetPerusahaan(): Promise<AsetPerusahaan[]> {
-  const snap = await getDocs(query(collection(db, COL_ASET), orderBy('tanggal_beli', 'desc')));
+  const snap = await liveDocs(query(collection(db, COL_ASET), orderBy('tanggal_beli', 'desc')));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AsetPerusahaan);
 }
 

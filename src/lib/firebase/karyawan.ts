@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore';
 import { PUBLIC_FIREBASE_API_KEY } from '$env/static/public';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type { UserProfile, UserRole, TipePenggajian } from '$lib/types';
 
@@ -160,7 +161,7 @@ export async function createAkunKaryawan(data: CreateAkunInput): Promise<string>
 // Ambil semua karyawan (exclude developer agar tidak tampil di list)
 export async function getKaryawanList(): Promise<UserProfile[]> {
   const q = query(collection(db, COL), orderBy('name', 'asc'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs
     .map((d) => ({ uid: d.id, ...d.data() } as UserProfile))
     .filter((u) => u.role !== 'developer');

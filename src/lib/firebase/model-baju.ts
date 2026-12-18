@@ -5,6 +5,7 @@ import {
   query, orderBy, where,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, type HargaJualPerKanal, type ModelBaju, type ModelBajuInput, type UkuranBaju } from '$lib/types';
 
@@ -66,7 +67,7 @@ export async function getModelBajuList(hanyaAktif = true): Promise<ModelBaju[]> 
   const q = hanyaAktif
     ? query(collection(db, COL), where('aktif', '==', true), orderBy('nama_model'))
     : query(collection(db, COL), orderBy('nama_model'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => normalizeModel({ id: d.id, ...d.data() } as ModelBaju));
 }
 

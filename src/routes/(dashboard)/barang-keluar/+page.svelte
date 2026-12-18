@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tanggalLokal } from "$lib/utils";
   import { kopDokumen, judulBagian, temaTabel, footerHalaman, rupiahPdf, PDF_WARNA, MARGIN_X } from "$lib/pdf/pdf-style";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import {
     catatBarangKeluar,
@@ -859,9 +859,10 @@
   }
 
   // Re-fetch riwayat saat periode berubah
+  // load() membaca state cache; tanpa untrack tiap fetch selesai memicu load lagi.
   $effect(() => {
-    const range = dateRange;
-    load();
+    dateRange;
+    untrack(() => load());
   });
 
   // ── Actions ──────────────────────────────────────────────────────

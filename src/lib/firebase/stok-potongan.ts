@@ -6,6 +6,7 @@ import {
   query, orderBy, where,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, ukuranAliases, type StokPotongan, type UkuranBaju } from '$lib/types';
 import { pilihDokumenStok } from './stok-util';
@@ -46,7 +47,7 @@ function normalizeStokPotonganRow(row: StokPotongan): StokPotongan {
 // Ambil semua stok potongan
 export async function getStokPotonganList(): Promise<StokPotongan[]> {
   const q = query(collection(db, COL), orderBy('nama_model'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return mergeLegacySizes(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as StokPotongan));
 }
 

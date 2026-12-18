@@ -5,6 +5,7 @@ import {
   query, orderBy, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './config';
+import { liveDocs, segarkan } from './live';
 import { gantiWarna, idStokBaru, type GantiWarna } from '$lib/ganti-warna';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import type { Warna, WarnaInput } from '$lib/types';
@@ -13,7 +14,7 @@ const COL = 'warna';
 
 export async function getWarnaList(): Promise<Warna[]> {
   const q = query(collection(db, COL), orderBy('nama_warna', 'asc'));
-  const snap = await getDocs(q);
+  const snap = await liveDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as Warna));
 }
 
@@ -37,6 +38,7 @@ export async function getWarnaById(id: string): Promise<Warna | null> {
 
 async function pastikanNamaUnik(nama: string, kecualiId?: string): Promise<void> {
   const kunci = nama.trim().toLowerCase();
+  segarkan(); // cek sebelum simpan harus data server terbaru
   const kembar = (await getWarnaList()).find((w) => w.id !== kecualiId && w.nama_warna.trim().toLowerCase() === kunci);
   if (kembar) throw new Error(`Warna "${kembar.nama_warna}" sudah ada.`);
 }
