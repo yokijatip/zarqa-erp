@@ -565,7 +565,7 @@
       ? actionTotalBerhasil + actionTotalReject >= actionTotalRemaining
       : true,
   );
-  // Hanya Jahit yang punya alur "setor parsial" (sebagian hasil masuk stok,
+  // Hanya Jahit yang punya alur "setor parsial" (sebagian hasil selesai,
   // sisanya tetap dikerjakan). Cutting selalu dituntaskan sekali jalan dengan pcs
   // aktual yang didapat — tidak ada mekanisme lanjutan di backend untuk cutting.
   let actionCanPartial = $derived(
@@ -739,8 +739,8 @@
           submitDetailUkuran,
           submitDetailReject,
         );
-        // Setoran parsial yang sudah selesai dijahit langsung masuk stok
-        // barang jadi; tidak lagi membuat antrean Steam.
+        // Setoran parsial yang sudah selesai dijahit langsung dituntaskan;
+        // tidak lagi membuat antrean Steam.
         if (childId) {
           await completeBatchProduksi(
             childId,
@@ -1897,7 +1897,7 @@
           {/if}
           {#if batch?.status === "STEAM_IN_PROGRESS"}
             <p class="text-xs text-emerald-600">
-              Hasil yang dicatat langsung masuk ke {batch?.jenis_produk === "hijab" ? "stok hijab" : "stok barang jadi"}; sisa batch tetap menjadi pekerjaan Jahit berikutnya.
+              Stok bertambah saat labelnya di-scan di Scan Barang Masuk; sisa batch tetap menjadi pekerjaan Jahit berikutnya.
             </p>
           {:else if currentAction?.needsPcs && !actionCanPartial}
             <p class="text-xs text-emerald-600">

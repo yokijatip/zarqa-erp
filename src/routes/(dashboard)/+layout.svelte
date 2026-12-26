@@ -31,6 +31,9 @@
     '/barang-jadi':      [{ label: 'Gudang', href: '/gudang' }, { label: 'Barang Jadi' }],
     '/barang-keluar':    [{ label: 'Gudang', href: '/gudang' }, { label: 'Barang Keluar' }],
     '/barang-keluar/catat': [{ label: 'Gudang', href: '/gudang' }, { label: 'Barang Keluar', href: '/barang-keluar' }, { label: 'Input' }],
+    '/scan-masuk':       [{ label: 'Gudang', href: '/gudang' }, { label: 'Scan Barang Masuk' }],
+    '/scan-keluar':      [{ label: 'Gudang', href: '/gudang' }, { label: 'Scan Barang Keluar' }],
+    '/label-barcode':    [{ label: 'Gudang', href: '/gudang' }, { label: 'Label Barcode' }],
     '/keuangan':         [{ label: 'Keuangan' }],
     '/keuangan/budget':  [{ label: 'Keuangan', href: '/keuangan' }, { label: 'Budget Bulanan' }],
     '/laporan':          [{ label: 'Laporan' }],
@@ -78,6 +81,8 @@
       pathname.startsWith('/stok-potongan') ||
       pathname.startsWith('/barang-jadi') ||
       pathname.startsWith('/barang-keluar') ||
+      pathname.startsWith('/scan-') ||
+      pathname.startsWith('/label-barcode') ||
       pathname.startsWith('/monitor-produksi') ||
       pathname.startsWith('/produksi')
     ) {

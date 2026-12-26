@@ -24,7 +24,8 @@ import { getKaryawanList } from '$lib/firebase/karyawan';
 import { getStokPotonganList } from '$lib/firebase/stok-potongan';
 import { getStokHijabList } from '$lib/firebase/stok-hijab';
 import { getModelHijabList } from '$lib/firebase/model-hijab';
-import type { BatchProduksi, StokKain, StokBarangJadi, BarangKeluar, ModelBaju, ModelHijab, Warna, MasterKain, UserProfile, StokPotongan, StokHijab } from '$lib/types';
+import { getKodeBarangList } from '$lib/firebase/kode-barang';
+import type { BatchProduksi, StokKain, StokBarangJadi, BarangKeluar, ModelBaju, ModelHijab, Warna, MasterKain, UserProfile, StokPotongan, StokHijab, KodeBarang } from '$lib/types';
 
 // ── Generic cache factory ─────────────────────────────────────────────────────
 
@@ -118,6 +119,9 @@ export const stokHijabCache = createCache<StokHijab[]>(getStokHijabList, 300);
 /** Master model hijab — stale setelah 10 menit */
 export const modelHijabCache = createCache<ModelHijab[]>(() => getModelHijabList(false), 600);
 
+/** Kode barcode barang — stale setelah 10 menit (jarang berubah) */
+export const kodeBarangCache = createCache<KodeBarang[]>(getKodeBarangList, 600);
+
 // ── Data keuangan (dipakai bersama Dashboard & Keuangan) ─────────────────────
 // Satu kali baca untuk semua waktu; filter periode dilakukan di browser, jadi
 // ganti periode / pindah halaman tidak membaca Firestore lagi.
@@ -168,5 +172,6 @@ export function invalidateAllCaches(): void {
   stokPotonganCache.invalidate();
   stokHijabCache.invalidate();
   modelHijabCache.invalidate();
+  kodeBarangCache.invalidate();
   invalidateKeuanganCaches();
 }

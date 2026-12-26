@@ -45,6 +45,9 @@
       icon: PackageIcon,
       isActive: true,
       items: [
+        { title: "Scan Barang Masuk", url: "/scan-masuk" },
+        { title: "Scan Barang Keluar", url: "/scan-keluar" },
+        { title: "Label Barcode", url: "/label-barcode" },
         { title: "Stok Kain", url: "/stok-kain" },
         { title: "Model Hijab", url: "/model-hijab" },
         { title: "Stok Hijab", url: "/stok-hijab" },

@@ -281,7 +281,7 @@
     if (r.tipe.startsWith("masuk_") || r.tipe === "batal_keluar" || r.tipe === "reject_diperbaiki") {
       return "masuk";
     }
-    if (r.tipe === "kurangi_manual" || (r.tipe === "set_manual" && r.stok_sesudah < r.stok_sebelum)) {
+    if (r.tipe === "kurangi_manual" || r.tipe === "batal_scan_masuk" || (r.tipe === "set_manual" && r.stok_sesudah < r.stok_sebelum)) {
       return "keluar";
     }
     if (r.tipe === "set_manual" && r.stok_sesudah > r.stok_sebelum) return "masuk";
@@ -602,7 +602,7 @@
     rejectDialogOpen = true;
   }
   async function handleRejectResolved() {
-    // Reject yang "diperbaiki" menambah stok_barang_jadi → muat ulang stok & riwayat masuk
+    // Muat ulang reject; stok baru bertambah saat labelnya di-scan masuk
     await load();
   }
 
@@ -831,6 +831,8 @@
     masuk_retur: "Retur",
     batal_keluar: "Pembatalan Kirim",
     masuk_lainnya: "Lainnya",
+    masuk_scan: "Scan Masuk",
+    batal_scan_masuk: "Batal Scan Masuk",
     kurangi_manual: "Kurangi Manual",
     set_manual: "Set Manual",
     reject_diperbaiki: "Reject Diperbaiki",
@@ -842,6 +844,8 @@
     masuk_retur: "bg-amber-100 text-amber-700",
     batal_keluar: "bg-amber-100 text-amber-700",
     masuk_lainnya: "bg-gray-100 text-gray-600",
+    masuk_scan: "bg-teal-100 text-teal-700",
+    batal_scan_masuk: "bg-red-100 text-red-600",
     kurangi_manual: "bg-red-100 text-red-600",
     set_manual: "bg-gray-100 text-gray-600",
     reject_diperbaiki: "bg-teal-100 text-teal-700",

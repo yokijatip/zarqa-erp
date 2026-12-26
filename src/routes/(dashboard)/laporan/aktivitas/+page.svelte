@@ -142,6 +142,8 @@
       masuk_stok_awal: "Stok awal barang jadi",
       masuk_retur: "Barang retur masuk",
       masuk_lainnya: "Penambahan stok lainnya",
+      masuk_scan: "Scan barang masuk",
+      batal_scan_masuk: "Batal scan barang masuk",
       kurangi_manual: "Kurangi manual",
       set_manual: "Set stok manual",
       barang_keluar: "Barang keluar",

@@ -160,7 +160,7 @@ function aggregateHijabUsage(items: BarangKeluarItem[]): HijabUsage[] {
   return [...usage.values()];
 }
 
-function addHijabHistory(
+export function addHijabHistory(
   transaction: Transaction,
   hijabId: string,
   data: { tipe: string; jumlah: number; stok_sebelum: number; stok_sesudah: number; catatan?: string; [key: string]: unknown },
@@ -276,7 +276,7 @@ function normalizeBarangKeluarSnapshot(id: string, value: Record<string, unknown
   } as BarangKeluar;
 }
 
-async function snapshotSalesPricing(
+export async function snapshotSalesPricing(
   sourceItems: BarangKeluarItem[],
   defaultTujuan: string,
 ): Promise<BarangKeluarItem[]> {
@@ -401,14 +401,17 @@ function mergeLegacySizes(rows: StokBarangJadi[]): StokBarangJadi[] {
   return [...merged.values()];
 }
 
-// Tambah stok barang jadi setelah batch COMPLETED atau restock manual
+export type HasilTambahStok = { stok_id: string; riwayat_id: string; stok_sebelum: number; stok_sesudah: number };
+
+// Tambah stok barang jadi dari scan masuk atau restock manual
 export async function tambahStokBarangJadi(
   modelId: string,
   namaModel: string,
   detailUkuran: { ukuran: string; jumlah_pcs: number }[],
   warna?: { nama_warna?: string; kode_hex_warna?: string },
   riwayatMeta?: RiwayatMeta,
-): Promise<void> {
+): Promise<HasilTambahStok[]> {
+  const hasil: HasilTambahStok[] = [];
   for (const item of detailUkuran) {
     const ukuran = canonicalUkuran(item.ukuran);
     const q = warna?.nama_warna
@@ -418,8 +421,9 @@ export async function tambahStokBarangJadi(
     const ref = snap.empty
       ? doc(db, COL_JADI, buildBarangJadiDocId(modelId, ukuran, warna?.nama_warna))
       : pilihDokumenStok(snap.docs).ref;
+    const riwayatRef = doc(collection(db, COL_RIWAYAT));
 
-    await runTransaction(db, async (transaction) => {
+    hasil.push(await runTransaction(db, async (transaction) => {
       const existingSnap = await transaction.get(ref);
       let stokSebelum = 0;
       let stokSesudah = item.jumlah_pcs;
@@ -450,7 +454,6 @@ export async function tambahStokBarangJadi(
       }
 
       if (riwayatMeta) {
-        const riwayatRef = doc(collection(db, COL_RIWAYAT));
         transaction.set(riwayatRef, {
           model_id: modelId,
           nama_model: namaModel,
@@ -468,8 +471,10 @@ export async function tambahStokBarangJadi(
           timestamp: serverTimestamp(),
         });
       }
-    });
+      return { stok_id: ref.id, riwayat_id: riwayatRef.id, stok_sebelum: stokSebelum, stok_sesudah: stokSesudah };
+    }));
   }
+  return hasil;
 }
 
 // ─── BARANG KELUAR ───────────────────────────────────────────────

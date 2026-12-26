@@ -73,7 +73,7 @@ export async function updateWarna(id: string, data: Partial<WarnaInput>): Promis
 const KOLEKSI_BERWARNA = [
   'model_baju', 'model_hijab', 'stok_kain', 'stok_potongan', 'stok_barang_jadi', 'stok_hijab',
   'batch_produksi', 'barang_keluar', 'riwayat_barang_jadi', 'reject_items', 'pekerjaan_steam',
-  'pembayaran_gaji',
+  'pembayaran_gaji', 'kode_barang',
 ];
 
 // shortcut: membaca seluruh koleksi dari client; pindahkan ke Cloud Function kalau data sudah puluhan ribu.

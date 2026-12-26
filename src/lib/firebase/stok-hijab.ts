@@ -139,7 +139,7 @@ export async function restockHijab(
     harga_per_unit?: number;
     pembelianKeuangan?: PembelianHijabKeuangan;
   },
-): Promise<void> {
+): Promise<{ stok_id: string; riwayat_id: string; stok_sebelum: number; stok_sesudah: number }> {
   const jumlah = Math.floor(Number(tambahJumlah) || 0);
   if (jumlah <= 0) throw new Error('Jumlah restock harus lebih dari 0');
 
@@ -150,7 +150,7 @@ export async function restockHijab(
       ? doc(collection(db, COL_KEUANGAN))
       : null;
 
-  await runTransaction(db, async (transaction) => {
+  return runTransaction(db, async (transaction) => {
     const snap = await transaction.get(ref);
     if (!snap.exists()) throw new Error('Stok hijab tidak ditemukan');
     const current = snap.data() as StokHijab;
@@ -192,6 +192,7 @@ export async function restockHijab(
         }),
       );
     }
+    return { stok_id: id, riwayat_id: riwayatRef.id, stok_sebelum: current.stok_tersedia, stok_sesudah: stokBaru };
   });
 }
 

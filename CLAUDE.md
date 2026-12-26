@@ -95,7 +95,7 @@ Satu modul per domain; semua akses Firestore terisolasi di sini. `config.ts` men
 | `batch-produksi.ts` (±1900 baris) | seluruh siklus batch: buat order cutting/jahit, update status, setor parsial jahit→steam, sync stok potongan, FIFO `sumber_cutting`, complete, edit kuantitas, hapus |
 | `stok-potongan.ts` | stok hasil cutting per model/warna/ukuran |
 | `barang-jadi.ts` (±1750 baris) | stok barang jadi **dan seluruh logika barang keluar** (`catatBarangKeluar`, batal, retur, pending, FIFO `sumber_produksi`). `barang-keluar.ts` **kosong** — jangan dipakai |
-| `reject-items.ts` | antrean reject & resolusi (diperbaiki → masuk barang jadi, atau tidak bisa diperbaiki) |
+| `reject-items.ts` | antrean reject & resolusi (diperbaiki, atau tidak bisa diperbaiki; tidak mengubah stok) |
 | `pekerjaan-steam.ts` | pekerjaan Steam mandiri (tidak terikat batch) |
 | `penggajian.ts`, `performa.ts` | rekap gaji & performa dari `collectionGroup('riwayat_proses')`, `pembayaran_gaji` |
 | `keuangan.ts` | transaksi, budget, saldo awal, aset, tutup buku tahunan |
@@ -130,8 +130,8 @@ Sumber kebenaran tipe & helper domain (file lain di `types/` hanya pelengkap). P
 2. Hasil cutting masuk `stok_potongan` (per model+warna+ukuran, dengan `sumber_cutting`).
 3. Order jahit dibuat **dari stok potongan** (`dari_potongan: true`, konsumsi FIFO). Halaman cutting dan jahit memfilter `CUTTING_DONE` memakai flag ini (lihat `src/lib/production-stages.ts`).
 4. Jahit boleh setor parsial → child batch untuk steam, batch induk tersisa (`splitJahitPartialToSteam`).
-5. Steam: pekerjaan mandiri dicatat di `pekerjaan_steam` (tidak mengubah stok/HPP); batch tetap bisa diselesaikan menjadi `COMPLETED` → stok `stok_barang_jadi` bertambah.
-6. Barang keluar mengurangi barang jadi (FIFO), bisa `pending`, dibatalkan, atau diretur. Reject masuk `reject_items` dan bisa kembali ke barang jadi bila diperbaiki.
+5. Steam: pekerjaan mandiri dicatat di `pekerjaan_steam` (tidak mengubah stok/HPP); batch tetap bisa diselesaikan menjadi `COMPLETED`, tetapi stok tidak berubah di sini. Stok barang jadi/hijab bertambah lewat scan barcode di `/scan-masuk` (`scan-barang.ts`, kode di koleksi `kode_barang`).
+6. Barang keluar mengurangi barang jadi (FIFO), bisa `pending`, dibatalkan, atau diretur. Scan di `/scan-keluar` digabung ke satu dokumen `barang_keluar` per tujuan per hari. Reject masuk `reject_items`; yang diperbaiki masuk stok lewat scan.
 7. Gaji dihitung per pcs dari `riwayat_proses` (+ `pekerjaan_steam`), memakai `tarif_per_pcs` / tarif per model (`tarif_cutting/jahit/steam`).
 
 Setiap perubahan stok harus punya riwayat (stok sebelum/sesudah). Operasi multi-dokumen memakai `runTransaction` / `writeBatch`.

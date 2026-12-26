@@ -95,8 +95,8 @@
     <Dialog.Header>
       <Dialog.Title>Tindak Lanjut Reject</Dialog.Title>
       <Dialog.Description>
-        Tentukan nasib setiap pcs reject: diperbaiki (masuk stok gudang) atau
-        tidak bisa diperbaiki (dibuang/scrap).
+        Tentukan nasib setiap pcs reject: diperbaiki atau tidak bisa
+        diperbaiki (dibuang/scrap). Yang diperbaiki masuk stok setelah labelnya di-scan.
       </Dialog.Description>
     </Dialog.Header>
 

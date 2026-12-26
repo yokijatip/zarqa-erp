@@ -110,9 +110,9 @@ Kontrak data utama:
 4. Admin/kepala jahit membuat order jahit dari stok potongan.
 5. Kepala jahit bisa setor parsial atau selesai penuh.
 6. Batch siap steam diproses kepala steam.
-7. Admin menyelesaikan batch menjadi `COMPLETED`; stok barang jadi bertambah.
+7. Admin menyelesaikan batch menjadi `COMPLETED` untuk dasar gaji; stok barang jadi bertambah saat label barcode di-scan masuk gudang.
 8. Barang keluar mengurangi stok barang jadi dengan FIFO sumber produksi.
-9. Reject diselesaikan melalui modul reject; item diperbaiki dapat kembali masuk stok barang jadi.
+9. Reject diselesaikan melalui modul reject; item diperbaiki masuk stok barang jadi lewat scan masuk.
 10. Penggajian dan performa membaca `riwayat_proses`, sumber lot, dan reject attribusi.
 
 ## 7. Prinsip UI/UX Web

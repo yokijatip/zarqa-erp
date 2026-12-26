@@ -102,8 +102,7 @@ function dedupeJahitFinalizationEvents(events: RiwayatEvent[]): RiwayatEvent[] {
   });
 }
 
-// Reject yang selesai diperbaiki masuk stok sebagai pcs tambahan dan juga
-// menjadi pekerjaan Steam berbayar. Ambil langsung dari log resolusi supaya
+// Reject yang selesai diperbaiki juga menjadi pekerjaan Steam berbayar. Ambil langsung dari log resolusi supaya
 // data reject lama tetap ikut terhitung meskipun dibuat sebelum fitur ini ada.
 async function getRejectRepairEvents(
   range: { start: Date; end: Date } | null,

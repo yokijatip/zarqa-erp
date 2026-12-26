@@ -512,7 +512,7 @@ export interface RejectItem {
   stok_hijab_id?: string;
   warna_id?: string;
   jumlah: number; // total reject dicatat pada event ini
-  jumlah_diperbaiki: number; // akumulasi sudah diperbaiki & masuk stok barang jadi
+  jumlah_diperbaiki: number; // akumulasi sudah diperbaiki (stok bertambah lewat scan masuk)
   jumlah_gagal: number; // akumulasi discrap / tidak bisa diperbaiki
   status: 'pending' | 'selesai'; // selesai kalau diperbaiki + gagal >= jumlah
   asal_proses: StatusBatch; // status batch saat reject ini dicatat (mis. JAHIT_IN_PROGRESS)
@@ -564,6 +564,26 @@ export interface StokBarangJadi {
   updatedAt?: Timestamp;
 }
 
+// ─── KODE BARANG (BARCODE) ───────────────────────────────────────
+
+/** Satu barcode per barang fisik: baju per model+warna+ukuran, hijab per stok hijab. */
+export interface KodeBarang {
+  /** Isi barcode, sekaligus ID dokumen. Tidak pernah berubah, karena sudah tercetak. */
+  id: string;
+  jenis: 'baju' | 'hijab';
+  /** ID model_baju, atau model_hijab untuk hijab. */
+  model_id: string;
+  nama_model: string;
+  warna_id?: string;
+  nama_warna?: string;
+  kode_hex_warna?: string;
+  ukuran?: UkuranBaju;
+  stok_hijab_id?: string;
+  kode_model: string;
+  kode_warna: string;
+  createdAt?: Timestamp;
+}
+
 // ─── STOK POTONGAN ───────────────────────────────────────────────
 
 export interface StokPotongan {
@@ -593,6 +613,8 @@ export type TipeRiwayatBarangJadi =
   | 'masuk_stok_awal'
   | 'masuk_retur'
   | 'masuk_lainnya'
+  | 'masuk_scan'
+  | 'batal_scan_masuk'
   | 'kurangi_manual'
   | 'set_manual'
   | 'barang_keluar'
@@ -735,7 +757,7 @@ export type StokHijabInput = Omit<
   'id' | 'satuan' | 'total_masuk' | 'total_keluar' | 'createdAt' | 'updatedAt'
 >;
 
-export type TipeRiwayatStokHijab = 'stok_awal' | 'restock' | 'hasil_produksi' | 'barang_keluar' | 'batal_keluar' | 'kurangi_manual' | 'reject_diperbaiki';
+export type TipeRiwayatStokHijab = 'stok_awal' | 'restock' | 'hasil_produksi' | 'barang_keluar' | 'batal_keluar' | 'kurangi_manual' | 'reject_diperbaiki' | 'batal_scan_masuk';
 
 export interface RiwayatStokHijab {
   id?: string;

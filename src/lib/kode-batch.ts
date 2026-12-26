@@ -4,7 +4,7 @@
 import { canonicalUkuran, type BatchProduksi } from './types';
 
 /** Inisial kata-kata awal + beberapa huruf kata terakhir: "Gamis Aisyah" -> "GAIS". */
-function singkat(teks: string, panjang: number): string {
+export function singkat(teks: string, panjang: number): string {
   const kata = teks.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
   const akhir = kata.pop();
   if (!akhir) return '';

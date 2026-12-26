@@ -908,7 +908,7 @@
               </p>
             {/if}
             <p class="text-xs text-emerald-600">
-              Batch akan langsung diselesaikan dan masuk ke {quickBatch?.jenis_produk === "hijab" ? "stok hijab" : "stok barang jadi"}.
+              Batch akan langsung diselesaikan. Stok bertambah saat labelnya di-scan di Scan Barang Masuk.
             </p>
           {/if}
 

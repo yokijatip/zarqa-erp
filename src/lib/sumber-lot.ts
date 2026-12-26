@@ -1,6 +1,6 @@
 // Membagi hasil produksi ke tukang cutting asalnya. Aturannya harus identik
 // dengan `potongLot` di `BatchRepository.kt` (repo Android).
-import type { PenugasanWorker, SumberCutting } from './types';
+import type { SumberCutting } from './types';
 
 /**
  * Lot cutting untuk `jumlah` pcs satu ukuran yang baru keluar dari batch.
@@ -27,29 +27,5 @@ export function potongLot(
 		butuh -= diambil;
 		hasil.push({ ...lot, jumlah_pcs: diambil });
 	}
-	return hasil;
-}
-
-type Penugasan = { cutting?: PenugasanWorker; jahit?: PenugasanWorker; steam?: PenugasanWorker };
-
-/** Lot stok barang jadi: satu lot per tukang cutting, sisanya memakai petugas batch. */
-export function lotProduksi(
-	batch: { id: string; sumber_cutting?: SumberCutting[] },
-	ukuran: string,
-	jumlah: number,
-	sisa: number,
-	penugasan: Penugasan,
-): { batch_id: string; jumlah_pcs: number; penugasan?: Penugasan }[] {
-	const lot = (jumlah_pcs: number, orang: Penugasan) => ({
-		batch_id: batch.id,
-		jumlah_pcs,
-		...(Object.keys(orang).length > 0 ? { penugasan: orang } : {}),
-	});
-	const potongan = potongLot(batch.sumber_cutting, ukuran, jumlah, sisa);
-	const hasil = potongan.map((p) =>
-		lot(p.jumlah_pcs ?? 0, p.penugasan?.cutting ? { ...penugasan, cutting: p.penugasan.cutting } : penugasan),
-	);
-	const kurang = jumlah - potongan.reduce((s, p) => s + (p.jumlah_pcs ?? 0), 0);
-	if (kurang > 0) hasil.push(lot(kurang, penugasan));
 	return hasil;
 }

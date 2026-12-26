@@ -5,6 +5,7 @@ import {
   runTransaction, writeBatch, Timestamp,
   query, orderBy, where, onSnapshot,
   type DocumentData,
+  type DocumentReference,
   type DocumentSnapshot,
   type Transaction,
   type QueryConstraint,
@@ -14,11 +15,10 @@ import { db } from './config';
 import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { createRejectItemsInTransaction } from './reject-items';
-import { appendSumberProduksiLot } from './barang-jadi';
-import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi, type SumberProduksi } from '$lib/types';
+import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi } from '$lib/types';
 import { pilihDokumenStok } from './stok-util';
 import { kodeBatch, kodeDasar } from '$lib/kode-batch';
-import { lotProduksi, potongLot } from '$lib/sumber-lot';
+import { potongLot } from '$lib/sumber-lot';
 
 const COL = 'batch_produksi';
 
@@ -98,12 +98,6 @@ function buildStokPotonganDocId(modelId: string, ukuran: string, namaWarna?: str
 function buildStokPotonganHijabDocId(modelId: string, warnaId?: string, namaWarna?: string): string {
   const warna = warnaId || (namaWarna ? warnaDocKey(namaWarna) : 'tanpa_warna');
   return `${modelId}__tanpa_ukuran__${warna}`;
-}
-
-function buildStokBarangJadiDocId(modelId: string, ukuran: string, namaWarna?: string): string {
-  const ukuranKey = ukuranDocKey(ukuran);
-  if (!namaWarna) return `${modelId}__${ukuranKey}`;
-  return `${modelId}__${ukuranKey}__${warnaDocKey(namaWarna)}`;
 }
 
 function buildSumberCutting(batch: BatchProduksi, ukuran: string | undefined, jumlahPcs: number): SumberCutting {
@@ -1219,6 +1213,33 @@ function buildStokHijabDocId(modelId: string, warnaId?: string, namaWarna?: stri
   return `${modelId}__${warna}`;
 }
 
+// Stok baru bertambah saat label di-scan masuk. Hijab yang belum punya dokumen stok
+// dibuatkan dengan isi 0, supaya muncul di menu Label Barcode.
+function siapkanStokHijab(
+  transaction: Transaction,
+  stokRef: DocumentReference,
+  stokSnap: DocumentSnapshot,
+  batch: BatchProduksi,
+  hargaModel: unknown,
+): void {
+  if (stokSnap.exists()) return;
+  const harga = Math.max(0, Number(batch.harga_produksi_per_pcs ?? hargaModel) || 0);
+  transaction.set(stokRef, {
+    model_hijab_id: batch.model_hijab_id,
+    nama_hijab: batch.nama_model,
+    ...(batch.warna_id ? { warna_id: batch.warna_id } : {}),
+    ...(batch.nama_warna ? { nama_warna: batch.nama_warna } : {}),
+    ...(batch.kode_hex_warna ? { kode_hex_warna: batch.kode_hex_warna } : {}),
+    satuan: 'pcs',
+    stok_tersedia: 0,
+    total_masuk: 0,
+    total_keluar: 0,
+    ...(harga > 0 ? { harga_per_unit: harga } : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 async function completeBatchHijabProduksi(
   batchId: string,
   updatedByUid: string,
@@ -1237,7 +1258,6 @@ async function completeBatchHijabProduksi(
     batch.stok_hijab_id || buildStokHijabDocId(batch.model_hijab_id, batch.warna_id, batch.nama_warna),
   );
   const riwayatBatchRef = doc(collection(db, COL, batchId, 'riwayat_proses'));
-  const riwayatStokRef = doc(collection(db, 'stok_hijab', stokRef.id, 'riwayat'));
 
   await runTransaction(db, async (transaction) => {
     const [batchSnap, stokSnap, modelSnap] = await Promise.all([
@@ -1263,22 +1283,11 @@ async function completeBatchHijabProduksi(
       throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
     }
 
-    const stokSebelum = stokSnap.exists()
-      ? Number((stokSnap.data() as { stok_tersedia?: number }).stok_tersedia) || 0
-      : 0;
-    const hargaProduksi = Math.max(
-      0,
-      Number(
-        currentBatch.harga_produksi_per_pcs ??
-          (modelSnap.data() as { harga_produksi?: number } | undefined)?.harga_produksi,
-      ) || 0,
-    );
-    const jumlahMasuk = Math.max(0, Math.floor(Number(riwayat.pcs_berhasil) || 0));
-    const stokSesudah = stokSebelum + jumlahMasuk;
+    const pcsBerhasil = Math.max(0, Math.floor(Number(riwayat.pcs_berhasil) || 0));
 
     transaction.update(batchRef, {
       status: 'COMPLETED' as StatusBatch,
-      pcs_saat_ini: jumlahMasuk,
+      pcs_saat_ini: pcsBerhasil,
       ...(steamWorker ? { 'penugasan.steam': steamWorker } : {}),
       updatedAt: serverTimestamp(),
     });
@@ -1292,21 +1301,7 @@ async function completeBatchHijabProduksi(
       timestamp: serverTimestamp(),
     });
 
-    const stockPayload = {
-      model_hijab_id: currentBatch.model_hijab_id,
-      nama_hijab: currentBatch.nama_model,
-      ...(currentBatch.warna_id ? { warna_id: currentBatch.warna_id } : {}),
-      ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-      ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-      satuan: 'pcs' as const,
-      stok_tersedia: stokSesudah,
-      total_masuk: (Number(stokSnap.data()?.total_masuk) || 0) + jumlahMasuk,
-      total_keluar: Number(stokSnap.data()?.total_keluar) || 0,
-      ...(hargaProduksi > 0 ? { harga_per_unit: hargaProduksi } : {}),
-      updatedAt: serverTimestamp(),
-    };
-    if (!stokSnap.exists()) transaction.set(stokRef, stockPayload);
-    else transaction.update(stokRef, stockPayload);
+    siapkanStokHijab(transaction, stokRef, stokSnap, currentBatch, modelSnap.data()?.harga_produksi);
 
     const pcsReject = Math.max(0, Math.floor(Number(riwayat.pcs_reject) || 0));
     if (pcsReject > 0) {
@@ -1329,19 +1324,10 @@ async function completeBatchHijabProduksi(
       });
     }
 
-    transaction.set(riwayatStokRef, {
-      tipe: 'hasil_produksi',
-      jumlah: jumlahMasuk,
-      stok_sebelum: stokSebelum,
-      stok_sesudah: stokSesudah,
-      batch_id: batchId,
-      catatan: `Hasil produksi batch hijab ${currentBatch.nama_model}`,
-      timestamp: serverTimestamp(),
-    });
   });
 }
 
-// Catat sebagian hasil Steam pada batch yang sama. Hasil langsung masuk stok,
+// Catat sebagian hasil Steam pada batch yang sama. Stok bertambah lewat scan masuk,
 // sedangkan sisa pcs tetap berada di STEAM_IN_PROGRESS untuk petugas berikutnya.
 export async function recordSteamPartialProgress(
   batchId: string,
@@ -1392,27 +1378,6 @@ export async function recordSteamPartialProgress(
     if (totalDetailUkuran(rejectDetail) !== pcsReject) {
       throw new Error('Rincian ukuran reject tidak sesuai dengan total pcs reject');
     }
-  }
-
-  const stokBarangJadiRefs = new Map<string, ReturnType<typeof doc>>();
-  for (const item of successDetail) {
-    const q = batch.nama_warna
-      ? query(
-          collection(db, 'stok_barang_jadi'),
-          where('model_id', '==', batch.model_id),
-          where('ukuran', 'in', ukuranAliases(item.ukuran)),
-          where('nama_warna', '==', batch.nama_warna),
-        )
-      : query(
-          collection(db, 'stok_barang_jadi'),
-          where('model_id', '==', batch.model_id),
-          where('ukuran', 'in', ukuranAliases(item.ukuran)),
-        );
-    const snap = await getDocs(q);
-    const ref = snap.empty
-      ? doc(db, 'stok_barang_jadi', buildStokBarangJadiDocId(batch.model_id, item.ukuran, batch.nama_warna))
-      : pilihDokumenStok(snap.docs).ref;
-    stokBarangJadiRefs.set(item.ukuran, ref);
   }
 
   const stokHijabRef = batch.jenis_produk === 'hijab'
@@ -1469,15 +1434,6 @@ export async function recordSteamPartialProgress(
           transaction.get(modelHijabRef),
         ])
       : null;
-    const bajuStockReads = currentBatch.jenis_produk !== 'hijab'
-      ? await Promise.all(
-          successDetail.map(async (item) => {
-            const stokRef = stokBarangJadiRefs.get(canonicalUkuran(item.ukuran));
-            if (!stokRef) return null;
-            return { item, stokRef, stokSnap: await transaction.get(stokRef) };
-          }),
-        )
-      : [];
 
     const history = {
       ...riwayat,
@@ -1507,106 +1463,10 @@ export async function recordSteamPartialProgress(
       if (!stokSnap || !modelSnap) {
         throw new Error('Referensi stok hijab tidak ditemukan');
       }
-      const stokSebelum = stokSnap.exists()
-        ? Number((stokSnap.data() as { stok_tersedia?: number }).stok_tersedia) || 0
-        : 0;
-      const hargaProduksi = Math.max(
-        0,
-        Number(
-          currentBatch.harga_produksi_per_pcs ??
-            (modelSnap.data() as { harga_produksi?: number } | undefined)?.harga_produksi,
-        ) || 0,
-      );
-      const stokSesudah = stokSebelum + pcsBerhasil;
-      const stokPayload = {
-        model_hijab_id: currentBatch.model_hijab_id,
-        nama_hijab: currentBatch.nama_model,
-        ...(currentBatch.warna_id ? { warna_id: currentBatch.warna_id } : {}),
-        ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-        ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-        satuan: 'pcs' as const,
-        stok_tersedia: stokSesudah,
-        total_masuk: (Number(stokSnap.data()?.total_masuk) || 0) + pcsBerhasil,
-        total_keluar: Number(stokSnap.data()?.total_keluar) || 0,
-        ...(hargaProduksi > 0 ? { harga_per_unit: hargaProduksi } : {}),
-        updatedAt: serverTimestamp(),
-      };
-      if (!stokSnap.exists()) transaction.set(stokHijabRef, stokPayload);
-      else transaction.update(stokHijabRef, stokPayload);
-
-      transaction.set(doc(collection(db, 'stok_hijab', stokHijabRef.id, 'riwayat')), {
-        tipe: 'hasil_produksi',
-        jumlah: pcsBerhasil,
-        stok_sebelum: stokSebelum,
-        stok_sesudah: stokSesudah,
-        batch_id: batchId,
-        catatan: `Hasil Steam parsial batch hijab ${currentBatch.nama_model}`,
-        timestamp: serverTimestamp(),
-      });
+      siapkanStokHijab(transaction, stokHijabRef, stokSnap, currentBatch, modelSnap.data()?.harga_produksi);
     }
 
     if (currentBatch.jenis_produk !== 'hijab') {
-      const penugasan = {
-        ...(currentBatch.penugasan ?? {}),
-        ...(steamWorker ? { steam: steamWorker } : {}),
-      };
-
-      for (const entry of bajuStockReads) {
-        if (!entry) continue;
-        const { item, stokRef, stokSnap } = entry;
-        const stokSebelum = stokSnap.exists()
-          ? Number((stokSnap.data() as { stok_tersedia?: number }).stok_tersedia) || 0
-          : 0;
-        const stokSesudah = stokSebelum + item.jumlah_pcs;
-        const lots = lotProduksi(
-          currentBatch,
-          item.ukuran,
-          item.jumlah_pcs,
-          currentBatch.detail_ukuran.find((du) => du.ukuran === item.ukuran)?.jumlah_pcs ?? 0,
-          penugasan,
-        );
-        if (!stokSnap.exists()) {
-          transaction.set(stokRef, {
-            model_id: currentBatch.model_id,
-            nama_model: currentBatch.nama_model,
-            ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-            ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-            ukuran: item.ukuran,
-            stok_tersedia: stokSesudah,
-            total_masuk: item.jumlah_pcs,
-            total_keluar: 0,
-            sumber_produksi: lots,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          const stok = stokSnap.data() as { stok_tersedia?: number; total_masuk?: number; sumber_produksi?: SumberProduksi[] };
-          transaction.update(stokRef, {
-            stok_tersedia: stokSesudah,
-            total_masuk: (Number(stok.total_masuk) || 0) + item.jumlah_pcs,
-            sumber_produksi: lots.reduce(appendSumberProduksiLot, stok.sumber_produksi ?? []),
-            ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-            ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        transaction.set(doc(collection(db, 'riwayat_barang_jadi')), {
-          model_id: currentBatch.model_id,
-          nama_model: currentBatch.nama_model,
-          ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-          ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-          ukuran: item.ukuran,
-          tipe: 'masuk_produksi',
-          jumlah: item.jumlah_pcs,
-          stok_sebelum: stokSebelum,
-          stok_sesudah: stokSesudah,
-          catatan: 'Hasil Steam parsial',
-          batch_id: batchId,
-          dicatat_oleh_uid: updatedByUid,
-          dicatat_oleh_nama: updatedByNama,
-          timestamp: serverTimestamp(),
-        });
-      }
-
       if (rejectDetail.length > 0) {
         createRejectItemsInTransaction(transaction, {
           batchId,
@@ -1625,7 +1485,7 @@ export async function recordSteamPartialProgress(
   });
 }
 
-// Selesaikan batch + tambah stok barang jadi dalam satu transaction.
+// Selesaikan batch. Stok barang jadi TIDAK berubah di sini: bertambah saat label di-scan masuk.
 // Batch baru selesai langsung dari Jahit; status Steam lama tetap diterima
 // agar riwayat batch sebelum perubahan ini tetap bisa dipulihkan.
 export async function completeBatchProduksi(
@@ -1687,18 +1547,6 @@ export async function completeBatchProduksi(
       .filter((du) => du.jumlah_pcs > 0);
   }
 
-  const stokBarangJadiRefs = new Map<string, ReturnType<typeof doc>>();
-  for (const item of detailBerhasil) {
-    const q = batch.nama_warna
-      ? query(collection(db, 'stok_barang_jadi'), where('model_id', '==', batch.model_id), where('ukuran', 'in', ukuranAliases(item.ukuran)), where('nama_warna', '==', batch.nama_warna))
-      : query(collection(db, 'stok_barang_jadi'), where('model_id', '==', batch.model_id), where('ukuran', 'in', ukuranAliases(item.ukuran)));
-    const snap = await getDocs(q);
-    const ref = snap.empty
-      ? doc(db, 'stok_barang_jadi', buildStokBarangJadiDocId(batch.model_id, item.ukuran, batch.nama_warna))
-      : pilihDokumenStok(snap.docs).ref;
-    stokBarangJadiRefs.set(item.ukuran, ref);
-  }
-
   const batchRef = doc(db, COL, batchId);
   const riwayatRef = doc(collection(db, COL, batchId, 'riwayat_proses'));
 
@@ -1718,16 +1566,6 @@ export async function completeBatchProduksi(
     ) {
       throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
     }
-
-    const stokSnapshots = await Promise.all(
-      detailBerhasil.map(async (item) => {
-        const stokRef = stokBarangJadiRefs.get(item.ukuran);
-        if (!stokRef) return null;
-
-        const stokSnap = await transaction.get(stokRef);
-        return { item, stokRef, stokSnap };
-      })
-    );
 
     transaction.update(batchRef, {
       status: 'COMPLETED' as StatusBatch,
@@ -1752,70 +1590,6 @@ export async function completeBatchProduksi(
       ...(rejectAttribusi ? { reject_attribusi: rejectAttribusi } : {}),
       timestamp: serverTimestamp(),
     });
-
-    for (const entry of stokSnapshots) {
-      if (!entry) continue;
-      const { item, stokRef, stokSnap } = entry;
-
-      const stokSebelum = stokSnap.exists()
-        ? (stokSnap.data() as { stok_tersedia: number }).stok_tersedia
-        : 0;
-      const stokSesudah = stokSebelum + item.jumlah_pcs;
-
-      // Lot produksi untuk ukuran ini — dipakai FIFO nanti saat barang keluar
-      // supaya laporan bisa menampilkan siapa cutting/jahit/steam-nya.
-      const lots = lotProduksi(
-        currentBatch,
-        item.ukuran,
-        item.jumlah_pcs,
-        currentBatch.detail_ukuran.find((du) => du.ukuran === item.ukuran)?.jumlah_pcs ?? item.jumlah_pcs,
-        { ...(currentBatch.penugasan ?? {}), ...(steamWorker ? { steam: steamWorker } : {}) },
-      );
-
-      if (!stokSnap.exists()) {
-        transaction.set(stokRef, {
-          model_id: currentBatch.model_id,
-          nama_model: currentBatch.nama_model,
-          ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-          ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-          ukuran: item.ukuran,
-          stok_tersedia: stokSesudah,
-          total_masuk: item.jumlah_pcs,
-          total_keluar: 0,
-          sumber_produksi: lots,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const stok = stokSnap.data() as { stok_tersedia: number; total_masuk: number; sumber_produksi?: SumberProduksi[] };
-        transaction.update(stokRef, {
-          stok_tersedia: stokSesudah,
-          total_masuk: stok.total_masuk + item.jumlah_pcs,
-          sumber_produksi: lots.reduce(appendSumberProduksiLot, stok.sumber_produksi ?? []),
-          ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-          ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      // Tulis riwayat masuk dari produksi
-      const riwayatBarangJadiRef = doc(collection(db, 'riwayat_barang_jadi'));
-      transaction.set(riwayatBarangJadiRef, {
-        model_id: currentBatch.model_id,
-        nama_model: currentBatch.nama_model,
-        ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
-        ...(currentBatch.kode_hex_warna ? { kode_hex_warna: currentBatch.kode_hex_warna } : {}),
-        ukuran: item.ukuran,
-        tipe: 'masuk_produksi',
-        jumlah: item.jumlah_pcs,
-        stok_sebelum: stokSebelum,
-        stok_sesudah: stokSesudah,
-        catatan: `Batch produksi selesai`,
-        batch_id: batchId,
-        dicatat_oleh_uid: updatedByUid,
-        dicatat_oleh_nama: updatedByNama,
-        timestamp: serverTimestamp(),
-      });
-    }
 
     if (riwayat.detail_reject && riwayat.detail_reject.length > 0) {
       createRejectItemsInTransaction(transaction, {
