@@ -70,6 +70,14 @@
         : null,
   );
 
+  const teks = $derived(typeof value === "number" ? value.toLocaleString("id-ID") : value);
+  // Nilai panjang (rupiah) mengikuti lebar kartu supaya tidak keluar dari batasnya.
+  const ukuranTeks = $derived(
+    teks.length > 11
+      ? "text-[clamp(0.875rem,9.5cqi,1.875rem)]"
+      : "text-lg @[170px]/card:text-2xl @[250px]/card:text-3xl",
+  );
+
   const FooterIcon = $derived(CustomIcon ?? TrendIcon);
   const BadgeIcon = $derived(CustomIcon ?? TrendIcon);
 </script>
@@ -92,9 +100,9 @@
       <div class="mt-1.5 h-3 w-32 animate-pulse rounded bg-muted"></div>
     {:else}
       <Card.Title
-        class="text-lg font-semibold tabular-nums @[170px]/card:text-2xl @[250px]/card:text-3xl {valueClass}"
+        class="font-semibold tabular-nums {ukuranTeks} {valueClass}"
       >
-        {typeof value === 'number' ? value.toLocaleString('id-ID') : value}
+        {teks}
       </Card.Title>
     {/if}
 

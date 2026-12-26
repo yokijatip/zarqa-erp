@@ -134,7 +134,8 @@ export function buildSalesLines(barangKeluar: BarangKeluar[], modelList: ModelBa
           ? detail.harga_jual
           : hargaJualUntukUkuran(model, detail.ukuran);
         const persen = Math.min(100, Math.max(0, detail.biaya_admin_persen ?? item.biaya_admin_persen ?? 0));
-        const hargaBersih = detail.harga_jual_bersih != null
+        // 0 = harga belum diisi saat dicatat; ikut harga model seperti hargaJual di atas.
+        const hargaBersih = detail.harga_jual_bersih && detail.harga_jual_bersih > 0
           ? detail.harga_jual_bersih
           : hargaJual * (1 - persen / 100);
         nilaiBruto += detail.jumlah_pcs * hargaJual;

@@ -754,17 +754,17 @@
 
 <!-- Tiga angka utama -->
 {#if loading && batches.length === 0}
-  <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+  <div class="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-3">
     {#each Array(3) as _}
       <div class="zq-card h-44 animate-pulse p-5"></div>
     {/each}
   </div>
 {:else}
-  <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
-    <section class="zq-card-indigo p-5" aria-label="Uang kas">
+  <div class="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-3">
+    <section class="zq-card-indigo @container p-5" aria-label="Uang kas">
       <p class="text-sm font-medium text-white/75">Uang kas di akhir periode</p>
       <p class="text-xs text-white/60">{labelPeriode(dateRange)}</p>
-      <p class="zq-figure mt-2 text-3xl {kasBersih < 0 ? 'text-red-300' : ''}">{formatRupiah(kasBersih)}</p>
+      <p class="zq-figure mt-2 text-[clamp(1rem,9.5cqi,1.875rem)] {kasBersih < 0 ? 'text-red-300' : ''}">{formatRupiah(kasBersih)}</p>
       <dl class="mt-4 space-y-1.5 text-sm">
         <div class="flex justify-between gap-3"><dt class="text-white/70">Masuk</dt><dd class="font-semibold">{formatRupiah(totalPemasukan)}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-white/70">Keluar (termasuk gaji dan bahan baku)</dt><dd class="font-semibold">{formatRupiah(totalPengeluaran)}</dd></div>
@@ -772,10 +772,10 @@
       <a href="/keuangan" class="zq-focus mt-4 inline-flex items-center gap-1 text-sm font-semibold text-white underline underline-offset-4">Lihat rincian <ArrowRightIcon class="h-3.5 w-3.5" /></a>
     </section>
 
-    <section class="zq-card p-5" aria-label="Laba bersih">
+    <section class="zq-card @container p-5" aria-label="Laba bersih">
       <p class="zq-label">Laba bersih (estimasi)</p>
       <p class="zq-soft text-xs">{labelPeriode(dateRange)}</p>
-      <p class="mt-2"><span class="zq-est zq-figure text-3xl {laba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{formatRupiah(laba.labaBersih)}</span></p>
+      <p class="mt-2"><span class="zq-est zq-figure text-[clamp(1rem,9.5cqi,1.875rem)] {laba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{formatRupiah(laba.labaBersih)}</span></p>
       <p class="zq-soft mt-0.5 text-xs"><span class="zq-hatch mr-2 inline-block h-3 w-8 rounded-sm align-middle text-[var(--zq-soga)]" aria-hidden="true"></span>{laba.labaBersih < 0 ? "Rugi" : "Untung"} perkiraan: sudah termasuk estimasi gaji dan penyusutan.</p>
       <dl class="mt-4 space-y-1.5 text-sm">
         <div class="flex justify-between gap-3"><dt class="zq-soft">Penjualan bersih</dt><dd class="font-semibold">{formatRupiah(laba.penjualan)}</dd></div>

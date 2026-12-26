@@ -232,7 +232,7 @@
         {@const d = produktivitasPerDivisi.find((x) => x.divisi === nama)}
         <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
           <p class="text-xs font-medium text-gray-500">{nama}</p>
-          <p class="mt-1 text-2xl font-semibold tabular-nums text-gray-900">{(d?.pcs ?? 0).toLocaleString("id-ID")} <span class="text-sm font-normal text-gray-500">pcs</span></p>
+          <p class="mt-1 text-lg font-semibold tabular-nums text-gray-900 sm:text-2xl">{(d?.pcs ?? 0).toLocaleString("id-ID")} <span class="text-sm font-normal text-gray-500">pcs</span></p>
           <p class="text-xs text-gray-500">{d?.karyawan ?? 0} orang</p>
         </div>
       {/each}

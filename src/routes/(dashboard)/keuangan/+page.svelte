@@ -1349,15 +1349,15 @@
       </div>
     {/if}
 
-    <div class="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <section class="zq-card-indigo p-5" aria-label="Uang kas">
+    <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <section class="zq-card-indigo @container p-5" aria-label="Uang kas">
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-sm font-medium text-white/80">Uang Kas</p>
             <p class="text-xs text-white/70">Saldo uang perusahaan di akhir periode, {labelPeriode(overviewDateRange)}</p>
           </div>
         </div>
-        <p class="mt-3 text-2xl font-bold whitespace-nowrap 2xl:text-3xl {overviewKas.saldoAkhir < 0 ? 'text-red-300' : 'text-white'}">
+        <p class="mt-3 text-[clamp(1rem,9.5cqi,1.875rem)] font-bold whitespace-nowrap {overviewKas.saldoAkhir < 0 ? 'text-red-300' : 'text-white'}">
           {loading ? "..." : rupiah(overviewKas.saldoAkhir)}
         </p>
         <dl class="mt-4 space-y-1.5 text-sm">
@@ -1367,14 +1367,14 @@
         </dl>
       </section>
 
-      <section class="zq-card p-5" aria-label="Laba bersih">
+      <section class="zq-card @container p-5" aria-label="Laba bersih">
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-sm font-medium text-gray-700">Laba Bersih</p>
             <p class="text-xs text-gray-500">Untung / rugi usaha (estimasi), {labelPeriode(overviewDateRange)}</p>
           </div>
         </div>
-        <p class="mt-3"><span class="zq-est text-2xl font-bold whitespace-nowrap 2xl:text-3xl {overviewLaba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{loading ? "..." : rupiah(overviewLaba.labaBersih)}</span></p>
+        <p class="mt-3"><span class="zq-est text-[clamp(1rem,9.5cqi,1.875rem)] font-bold whitespace-nowrap {overviewLaba.labaBersih < 0 ? 'zq-bad' : 'zq-good'}">{loading ? "..." : rupiah(overviewLaba.labaBersih)}</span></p>
         <dl class="mt-4 space-y-1.5 text-sm">
           <div class="flex justify-between gap-3"><dt class="text-gray-600">Penjualan bersih</dt><dd class="whitespace-nowrap font-medium text-gray-900">{rupiah(overviewLaba.penjualan)}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-600">− Biaya produksi (HPP)</dt><dd class="whitespace-nowrap font-medium text-[var(--zq-soga)]">{rupiah(overviewLaba.hpp)}</dd></div>
@@ -1382,14 +1382,14 @@
         </dl>
       </section>
 
-      <section class="zq-card p-5">
+      <section class="zq-card @container p-5">
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-sm font-medium text-gray-700">Penjualan</p>
             <p class="text-xs text-gray-500">Dari barang keluar yang sudah dikirim, {labelPeriode(overviewDateRange)}</p>
           </div>
         </div>
-        <p class="mt-3 text-2xl font-bold whitespace-nowrap 2xl:text-3xl text-gray-900">{loading ? "..." : rupiah(overviewLaba.penjualan)}</p>
+        <p class="mt-3 text-[clamp(1rem,9.5cqi,1.875rem)] font-bold whitespace-nowrap text-gray-900">{loading ? "..." : rupiah(overviewLaba.penjualan)}</p>
         <dl class="mt-4 space-y-1.5 text-sm">
           <div class="flex justify-between gap-3"><dt class="text-gray-600">Jumlah transaksi</dt><dd class="whitespace-nowrap font-medium text-gray-900">{overviewLaba.jumlahTransaksiPenjualan}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-600">Sebelum potongan admin</dt><dd class="whitespace-nowrap font-medium text-gray-900">{rupiah(overviewLaba.penjualanKotor)}</dd></div>
@@ -1443,8 +1443,8 @@
   {/if}
 
   {#if pageMode === "ringkasan"}
-    <div class="mb-5 grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-      <section class="zq-card p-5 lg:col-span-2">
+    <div class="mb-5 grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+      <section class="zq-card p-5 xl:col-span-2">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h2 class="text-base font-semibold">Arus Kas</h2>
@@ -1563,7 +1563,7 @@
             {@const pct = summary.totalPengeluaranKas > 0 ? Math.round((total / summary.totalPengeluaranKas) * 100) : 0}
             <div>
               <div class="flex items-center justify-between gap-3 text-sm">
-                <span class="font-medium text-gray-700">{label}</span>
+                <span class="min-w-0 break-words font-medium text-gray-700">{label}</span>
                 <span class="whitespace-nowrap text-gray-500">{rupiah(total)}</span>
               </div>
               <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100">

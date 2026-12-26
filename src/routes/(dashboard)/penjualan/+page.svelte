@@ -107,15 +107,15 @@
   {/if}
 
   <!-- Angka utama -->
-  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
+  <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div class="@container col-span-2 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:col-span-1">
       <p class="text-xs font-medium text-gray-500">Penjualan bersih</p>
-      <p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalPenjualan)}</p>
+      <p class="mt-2 text-[clamp(0.875rem,9.5cqi,1.5rem)] font-bold tabular-nums text-gray-900">{loading ? "..." : rupiah(totalPenjualan)}</p>
       <p class="mt-1 text-xs text-gray-500">uang yang diterima setelah biaya admin</p>
     </div>
-    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
+    <div class="@container col-span-2 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:col-span-1">
       <p class="text-xs font-medium text-gray-500">Biaya admin marketplace</p>
-      <p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{loading ? "..." : rupiah(totalBiayaAdmin)}</p>
+      <p class="mt-2 text-[clamp(0.875rem,9.5cqi,1.5rem)] font-bold tabular-nums text-gray-900">{loading ? "..." : rupiah(totalBiayaAdmin)}</p>
       <p class="mt-1 text-xs text-gray-500">dari penjualan kotor {rupiah(totalBruto)}</p>
     </div>
     <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
@@ -130,7 +130,7 @@
     </div>
   </div>
 
-  <div class="grid gap-5 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
     <!-- Kanal -->
     <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
       <div class="mb-4 flex items-start justify-between gap-3">

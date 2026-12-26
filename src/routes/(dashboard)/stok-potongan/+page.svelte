@@ -315,15 +315,15 @@
 
 {:else}
   <!-- ── Table header ─────────────────────────────────────────────── -->
-  <div class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
-    <div class="grid grid-cols-[1fr_auto_auto_auto] items-center border-b border-gray-100 bg-gray-50 px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
+  <div class="overflow-x-auto rounded-xl border border-gray-100 bg-white shadow-sm">
+    <div class="grid min-w-[700px] grid-cols-[1fr_auto_auto_auto] items-center border-b border-gray-100 bg-gray-50 px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
       <span>Model & Detail Potongan</span>
       <span class="w-32 text-right">Total Tersedia</span>
       <span class="w-28 text-right">Masuk</span>
       <span class="w-28 text-right">Terpakai</span>
     </div>
 
-    <div class="divide-y divide-gray-50">
+    <div class="min-w-[700px] divide-y divide-gray-50">
       {#each filteredGroups as group}
         {@const habis = group.totalTersedia === 0}
         <div class="grid grid-cols-[1fr_auto_auto_auto] items-center gap-4 px-5 py-4 {habis ? 'opacity-60' : ''}">

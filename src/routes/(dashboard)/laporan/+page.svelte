@@ -900,7 +900,7 @@
       </section>
 
       <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm xl:col-span-3">
-        <div class="grid gap-5 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <div>
             <h2 class="text-sm font-semibold text-gray-800">Sumber Pendapatan</h2>
             {#if incomeRows.length > 0}

@@ -1080,7 +1080,7 @@
 <!-- ── Content ────────────────────────────────────────────────────── -->
 {#if loading}
   <!-- Skeleton grid -->
-  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
     {#each Array(6) as _}
       <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
         <div class="mb-3 flex items-start justify-between">
@@ -1143,7 +1143,7 @@
   </div>
 {:else}
   <!-- Model card grid -->
-  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
     {#each filteredList as model}
       {@const nonaktif = !model.aktif}
       {@const addOns = getAddOnPenjualan(model)}
@@ -1274,26 +1274,26 @@
           {/if}
 
           {#if ukuranAda.length > 0 && (adaYard || $isOwner)}
-            <div class="overflow-hidden rounded-lg border border-border">
+            <div class="overflow-x-auto rounded-lg border border-border">
               <table class="w-full text-xs tabular-nums">
                 <thead>
-                  <tr class="bg-muted/60 text-[11px] uppercase tracking-wide text-muted-foreground">
-                    <th class="px-2.5 py-1.5 text-left font-semibold">Ukuran</th>
-                    {#if adaYard}<th class="px-2.5 py-1.5 text-right font-semibold">Kain (yd)</th>{/if}
+                  <tr class="bg-muted/60 text-[11px] uppercase text-muted-foreground">
+                    <th class="px-1 py-1.5 text-left font-semibold">Ukuran</th>
+                    {#if adaYard}<th class="px-1 py-1.5 text-right font-semibold">Kain (yd)</th>{/if}
                     {#if $isOwner}
-                      <th class="px-2.5 py-1.5 text-right font-semibold">Harga jual</th>
-                      <th class="px-2.5 py-1.5 text-right font-semibold">Produksi</th>
+                      <th class="px-1 py-1.5 text-right font-semibold">Harga jual</th>
+                      <th class="px-1 py-1.5 text-right font-semibold">Produksi</th>
                     {/if}
                   </tr>
                 </thead>
                 <tbody>
                   {#each ukuranAda as u}
                     <tr class="border-t border-border">
-                      <td class="px-2.5 py-1.5 font-semibold text-foreground">{u}</td>
-                      {#if adaYard}<td class="px-2.5 py-1.5 text-right text-muted-foreground">{model.kebutuhan_yard_per_pcs?.[u] ?? "-"}</td>{/if}
+                      <td class="px-1 py-1.5 font-semibold text-foreground">{u}</td>
+                      {#if adaYard}<td class="px-1 py-1.5 text-right text-muted-foreground">{model.kebutuhan_yard_per_pcs?.[u] ?? "-"}</td>{/if}
                       {#if $isOwner}
-                        <td class="px-2.5 py-1.5 text-right text-foreground">{rp(model.harga_jual_per_ukuran?.[u])}</td>
-                        <td class="px-2.5 py-1.5 text-right text-muted-foreground">{rp(model.harga_produksi_per_ukuran?.[u])}</td>
+                        <td class="px-1 py-1.5 text-right text-foreground">{rp(model.harga_jual_per_ukuran?.[u])}</td>
+                        <td class="px-1 py-1.5 text-right text-muted-foreground">{rp(model.harga_produksi_per_ukuran?.[u])}</td>
                       {/if}
                     </tr>
                   {/each}

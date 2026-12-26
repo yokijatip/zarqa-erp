@@ -222,9 +222,9 @@
     <div class="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMsg}</div>
   {/if}
 
-  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Penjualan bersih</p><p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{rupiah(totalNilai)}</p></div>
-    <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Biaya admin</p><p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{rupiah(totalAdmin)}</p></div>
+  <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div class="@container col-span-2 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:col-span-1"><p class="text-xs font-medium text-gray-500">Penjualan bersih</p><p class="mt-2 text-[clamp(0.875rem,9.5cqi,1.5rem)] font-bold tabular-nums text-gray-900">{rupiah(totalNilai)}</p></div>
+    <div class="@container col-span-2 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:col-span-1"><p class="text-xs font-medium text-gray-500">Biaya admin</p><p class="mt-2 text-[clamp(0.875rem,9.5cqi,1.5rem)] font-bold tabular-nums text-gray-900">{rupiah(totalAdmin)}</p></div>
     <div class="rounded-xl border border-gray-100 bg-white p-4 shadow-sm"><p class="text-xs font-medium text-gray-500">Pcs keluar</p><p class="mt-2 text-lg font-bold tabular-nums text-gray-900 sm:text-2xl">{totalPcs.toLocaleString("id-ID")}</p></div>
     <div class="rounded-xl border p-4 shadow-sm {totalPending > 0 ? 'border-amber-200 bg-amber-50' : 'border-gray-100 bg-white'}"><p class="text-xs font-medium {totalPending > 0 ? 'text-amber-800' : 'text-gray-500'}">Pending</p><p class="mt-2 text-lg font-bold tabular-nums sm:text-2xl {totalPending > 0 ? 'text-amber-900' : 'text-gray-900'}">{totalPending.toLocaleString("id-ID")} pcs</p></div>
   </div>

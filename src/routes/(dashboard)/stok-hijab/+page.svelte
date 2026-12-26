@@ -442,13 +442,13 @@
             <p class="text-xs text-muted-foreground">{group.totalKeluar.toLocaleString("id-ID")} keluar</p>
           </div>
         </div>
-        <div class="hidden grid-cols-[minmax(0,1.8fr)_130px_120px_120px_180px] gap-4 border-b bg-muted/10 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground md:grid">
+        <div class="hidden grid-cols-[minmax(0,1.8fr)_130px_120px_120px_180px] gap-4 border-b bg-muted/10 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground lg:grid">
           <span>Warna</span><span>Stok tersedia</span><span>Minimum</span><span>Status</span><span class="text-right">Aksi</span>
         </div>
         <div class="divide-y">
           {#each group.items as item}
             {@const itemStatus = status(item)}
-            <div class="grid gap-3 px-4 py-3 md:grid-cols-[minmax(0,1.8fr)_130px_120px_120px_180px] md:items-center md:gap-4">
+            <div class="grid gap-3 px-4 py-3 lg:grid-cols-[minmax(0,1.8fr)_130px_120px_120px_180px] lg:items-center lg:gap-4">
               <div class="min-w-0">
                 <p class="flex items-center gap-2 truncate font-medium text-foreground">
                   <span class="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10" style="background-color: {item.kode_hex_warna ?? '#d1d5db'}"></span>
@@ -461,7 +461,7 @@
               <div><p class="font-semibold tabular-nums text-foreground">{item.stok_tersedia.toLocaleString("id-ID")} pcs</p><p class="text-xs text-muted-foreground">{item.total_keluar.toLocaleString("id-ID")} keluar</p></div>
               <div class="text-sm text-muted-foreground">{(item.stok_minimum ?? 0).toLocaleString("id-ID")} pcs</div>
               <div><span class={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${itemStatus.className}`}>{itemStatus.label}</span></div>
-              <div class="flex flex-wrap justify-start gap-1.5 md:justify-end">
+              <div class="flex flex-wrap justify-start gap-1.5 lg:justify-end">
                 <Button variant="outline" size="sm" title="Restock" onclick={() => bukaRestock(item)}><PlusIcon class="h-3.5 w-3.5" /><span class="sr-only">Restock</span></Button>
                 <Button variant="outline" size="sm" title="Kurangi stok" onclick={() => bukaKurangi(item)}><MinusIcon class="h-3.5 w-3.5" /><span class="sr-only">Kurangi stok</span></Button>
                 <Button variant="outline" size="sm" title="Riwayat stok" onclick={() => bukaRiwayat(item)}><HistoryIcon class="h-3.5 w-3.5" /><span class="sr-only">Riwayat</span></Button>

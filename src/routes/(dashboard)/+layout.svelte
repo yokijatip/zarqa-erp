@@ -127,7 +127,7 @@
 
 <Sidebar.Provider>
   <AppSidebar />
-  <Sidebar.Inset>
+  <Sidebar.Inset class="min-w-0">
     <header class="flex h-14 shrink-0 items-center gap-2 border-b px-4">
       <Sidebar.Trigger class="-ms-1" />
       <Separator orientation="vertical" class="me-2 data-[orientation=vertical]:h-4" />

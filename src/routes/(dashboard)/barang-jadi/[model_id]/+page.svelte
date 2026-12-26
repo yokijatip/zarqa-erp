@@ -1569,7 +1569,7 @@
 
   <!-- ── Ukuran Rows ───────────────────────────────────────────────── -->
   <div
-    class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
+    class="overflow-x-auto rounded-xl [&>*]:min-w-[640px] border border-gray-100 bg-white shadow-sm"
   >
     {#each sorted as item, i}
       {@const status = getStatus(item)}
@@ -1795,7 +1795,7 @@
             : undefined}
 
           <div
-            class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm dark:border-white/10 dark:bg-slate-900"
+            class="overflow-x-auto rounded-xl [&>*]:min-w-[640px] border border-gray-100 bg-white shadow-sm dark:border-white/10 dark:bg-slate-900"
           >
             <!-- Header card: bisa diklik untuk expand kalau ini hasil produksi (punya batch) -->
             <button
@@ -2046,7 +2046,7 @@
       </div>
     {:else}
       <div
-        class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
+        class="overflow-x-auto rounded-xl [&>*]:min-w-[640px] border border-gray-100 bg-white shadow-sm"
       >
         <!-- Header tabel -->
         <div

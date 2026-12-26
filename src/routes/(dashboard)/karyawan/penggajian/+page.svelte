@@ -719,7 +719,7 @@
 
 <!-- ── Filter Tabs ─────────────────────────────────────────────────── -->
 {#if payrollMode === "produksi"}
-<div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+<div class="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
   <div>
     <p class="mb-1 text-xs font-medium text-gray-500">Divisi</p>
     <Select.Root type="single" value={activeDivisi} onValueChange={(v) => { activeDivisi = (v ?? "all") as typeof activeDivisi; selectedUid = "all"; }}>
