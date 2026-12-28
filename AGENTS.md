@@ -130,7 +130,7 @@ Sumber kebenaran tipe & helper domain (file lain di `types/` hanya pelengkap). P
 3. Order jahit dibuat **dari stok potongan** (`dari_potongan: true`, konsumsi FIFO). Halaman cutting dan jahit memfilter `CUTTING_DONE` memakai flag ini (lihat `src/lib/production-stages.ts`).
 4. Jahit boleh setor parsial → child batch untuk steam, batch induk tersisa (`splitJahitPartialToSteam`).
 5. Steam: pekerjaan mandiri dicatat di `pekerjaan_steam` (tidak mengubah stok/HPP); batch tetap bisa diselesaikan menjadi `COMPLETED`, tetapi stok tidak berubah di sini. Stok barang jadi/hijab bertambah lewat scan barcode di `/scan-masuk` (`scan-barang.ts`, kode di koleksi `kode_barang`).
-6. Barang keluar mengurangi barang jadi (FIFO), bisa `pending`, dibatalkan, atau diretur. Scan di `/scan-keluar` digabung ke satu dokumen `barang_keluar` per tujuan per hari. Reject masuk `reject_items`; yang diperbaiki masuk stok lewat scan.
+6. Barang keluar mengurangi barang jadi (FIFO), bisa `pending`, dibatalkan, atau diretur. Scan di `/scan-keluar` digabung ke satu dokumen `barang_keluar` per tujuan per hari. Android punya scan yang sama (tab Scan, `ScanRepository.kt`) dan menulis ke dokumen yang sama. Reject masuk `reject_items`; yang diperbaiki masuk stok lewat scan.
 7. Gaji dihitung per pcs dari `riwayat_proses` (+ `pekerjaan_steam`), memakai `tarif_per_pcs` / tarif per model (`tarif_cutting/jahit/steam`).
 
 Setiap perubahan stok harus punya riwayat (stok sebelum/sesudah). Operasi multi-dokumen memakai `runTransaction` / `writeBatch`.

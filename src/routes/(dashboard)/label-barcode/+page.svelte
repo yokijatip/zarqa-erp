@@ -23,8 +23,9 @@
   let jumlah = $state<Record<string, number>>({});
   let cari = $state("");
   let batchId = $state("");
-  let lebar = $state(50);
-  let tinggi = $state(30);
+  // Input dalam cm; PDF dan simpanan browser tetap dalam mm.
+  let lebar = $state(5);
+  let tinggi = $state(3);
   let loading = $state(true);
   let mencetak = $state(false);
   let galat = $state("");
@@ -65,7 +66,7 @@
   onMount(() => {
     try {
       const simpanan = JSON.parse(localStorage.getItem(KUNCI_UKURAN) ?? "null");
-      if (simpanan) ({ lebar, tinggi } = simpanan);
+      if (simpanan) [lebar, tinggi] = [simpanan.lebar / 10, simpanan.tinggi / 10];
     } catch {
       // Pakai ukuran bawaan.
     }
@@ -100,8 +101,9 @@
   async function cetak() {
     galat = "";
     info = "";
-    if (!(lebar >= 20 && lebar <= 210 && tinggi >= 15 && tinggi <= 297)) {
-      galat = "Ukuran label tidak wajar. Lebar 20-210 mm, tinggi 15-297 mm.";
+    const ukuran = { lebar: Math.round(lebar * 100) / 10, tinggi: Math.round(tinggi * 100) / 10 };
+    if (!(lebar >= 2 && lebar <= 21 && tinggi >= 1.5 && tinggi <= 29.7)) {
+      galat = "Ukuran label tidak wajar. Lebar 2-21 cm, tinggi 1,5-29,7 cm.";
       return;
     }
     if (totalLabel > MAKS_LABEL) {
@@ -119,11 +121,11 @@
         kode: { ...peta.get(kunciVarian(v))!, ...v },
         jumlah: jumlah[kunciVarian(v)],
       }));
-      const pdf = buatPdfLabel(daftar, { lebar, tinggi });
+      const pdf = buatPdfLabel(daftar, ukuran);
       if (baru.length > 0) await simpanKodeBarang(baru);
       kodeList = [...ada, ...baru];
       kodeBarangCache.invalidate();
-      localStorage.setItem(KUNCI_UKURAN, JSON.stringify({ lebar, tinggi }));
+      localStorage.setItem(KUNCI_UKURAN, JSON.stringify(ukuran));
       pdf.save(`label-barcode-${new Date().toLocaleDateString("en-CA")}.pdf`);
       info = `${totalLabel.toLocaleString("id-ID")} label siap. Buka PDF-nya, lalu cetak dengan skala 100% (ukuran sebenarnya).`;
     } catch (error) {
@@ -161,8 +163,8 @@
       </Select.Content>
     </Select.Root>
   </div>
-  <div class="w-28"><label class="zq-label mb-1.5 block" for="lebar-label">Lebar (mm)</label><Input id="lebar-label" type="number" min="20" max="210" bind:value={lebar} /></div>
-  <div class="w-28"><label class="zq-label mb-1.5 block" for="tinggi-label">Tinggi (mm)</label><Input id="tinggi-label" type="number" min="15" max="297" bind:value={tinggi} /></div>
+  <div class="w-28"><label class="zq-label mb-1.5 block" for="lebar-label">Lebar (cm)</label><Input id="lebar-label" type="number" min="2" max="21" step="0.1" bind:value={lebar} /></div>
+  <div class="w-28"><label class="zq-label mb-1.5 block" for="tinggi-label">Tinggi (cm)</label><Input id="tinggi-label" type="number" min="1.5" max="29.7" step="0.1" bind:value={tinggi} /></div>
   <Button size="lg" onclick={cetak} disabled={mencetak || loading || totalLabel === 0}>
     <PrinterIcon class="h-4 w-4" />{mencetak ? "Menyiapkan..." : `Buat PDF ${totalLabel.toLocaleString("id-ID")} label`}
   </Button>

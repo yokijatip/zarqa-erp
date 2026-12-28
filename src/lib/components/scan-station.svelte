@@ -40,7 +40,8 @@
   let teks = $state("");
   let menunggu = $state(0);
   let lambat = $state(false);
-  let membatalkan = $state<string | null>(null);
+  let membatalkan = $state.raw<string[]>([]);
+  let dicentang = $state.raw<string[]>([]);
   let input = $state<HTMLInputElement | null>(null);
   let kunci = "";
   let antrean: Promise<void> = Promise.resolve();
@@ -48,6 +49,9 @@
 
   const terakhir = $derived(rows[0]);
   const jumlah = $derived(rows.filter((r) => r.status === "ok" && hitung(r)).length);
+
+  const bisaBatal = $derived(rows.slice(0, TAMPIL).filter((r) => r.status === "ok"));
+  const dipilih = $derived(bisaBatal.filter((r) => dicentang.includes(r.id)));
 
   onMount(() => {
     // shortcut: riwayat scan hanya di komputer ini; pindah ke Firestore kalau meja scan lebih dari satu.
@@ -64,8 +68,8 @@
     fokus();
   });
 
-  export function fokus() {
-    input?.focus();
+  export function fokus(opsi?: FocusOptions) {
+    input?.focus(opsi);
   }
 
   function simpan(baru: BarisScan[]) {
@@ -139,30 +143,32 @@
     return error instanceof Error ? error.message : String(error);
   }
 
-  let galatBatal = $state("");
-  function batal(row: BarisScan) {
-    membatalkan = row.id;
-    galatBatal = "";
-    antre(async () => {
+  let galatBatal = $state.raw<string[]>([]);
+  function batal(daftar: BarisScan[]) {
+    membatalkan = daftar.map((r) => r.id);
+    galatBatal = [];
+    // Satu antrean per baris, supaya peringatan koneksi lambat dihitung per scan.
+    for (const row of daftar) antre(async () => {
       try {
         pastikanOnline();
         await batalkan(row);
         simpan(rows.map((r) => (r.id === row.id ? { ...r, status: "batal" } : r)));
       } catch (error) {
-        galatBatal = `${row.judul}: ${pesan(error)}`;
+        galatBatal = [...galatBatal, `${jam(row.waktu)} ${row.judul}: ${pesan(error)}`];
         bunyi(false);
       } finally {
-        membatalkan = null;
+        membatalkan = membatalkan.filter((id) => id !== row.id);
       }
     });
-    fokus();
+    // Daftar ada di bawah kolom scan: jangan gulir halaman ke atas.
+    fokus({ preventScroll: true });
   }
 
   // Scan saat fokus ada di tombol: arahkan ke kolom scan, supaya Enter dari scanner
   // tidak menekan tombol itu (mis. Batalkan) sekali lagi.
   function arahkan(event: KeyboardEvent) {
     if (event.key.length !== 1 || event.key === " " || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if ((event.target instanceof HTMLInputElement && event.target.type !== "checkbox") || event.target instanceof HTMLTextAreaElement) return;
     fokus();
   }
 
@@ -189,7 +195,7 @@
     <div class="mt-4 min-h-28" aria-live="assertive" data-testid="hasil-scan">
       {#if lambat}
         <p class="zq-notice-bad p-4 text-base font-semibold">Koneksi lambat, scan belum tersimpan. Berhenti scan dan tunggu sampai muncul hasilnya.</p>
-      {:else if menunggu > 0 && !membatalkan}
+      {:else if menunggu > 0 && membatalkan.length === 0}
         <p class="zq-soft py-8 text-center text-sm">Menyimpan{menunggu > 1 ? ` (${menunggu} scan menunggu)` : ""}...</p>
       {:else if terakhir}
         <div class="flex items-start gap-3 rounded-lg p-4 {terakhir.status === 'gagal' ? 'zq-notice-bad' : 'bg-[var(--zq-ground)]'}">
@@ -212,14 +218,45 @@
   </section>
 </div>
 
-{#if galatBatal}<div class="zq-notice-bad mt-4 px-4 py-3 text-sm" role="alert">{galatBatal}</div>{/if}
+{#if galatBatal.length > 0}
+  <div class="zq-notice-bad mt-4 px-4 py-3 text-sm" role="alert">
+    {#each galatBatal as galat}<p>{galat}</p>{/each}
+  </div>
+{/if}
 
 {#if rows.length > 0}
-  <section class="zq-card mt-4 overflow-hidden">
-    <h2 class="border-b border-[var(--zq-line)] px-5 py-3 text-base font-semibold">Scan terakhir</h2>
+  <section class="zq-card mt-4 overflow-hidden {dipilih.length > 0 ? 'mb-20' : ''}">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--zq-line)] px-5 py-3">
+      <h2 class="text-base font-semibold">Scan terakhir</h2>
+      {#if bisaBatal.length > 0}
+        <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            class="h-4 w-4 accent-[var(--zq-indigo)]"
+            disabled={menunggu > 0}
+            checked={dipilih.length === bisaBatal.length}
+            indeterminate={dipilih.length > 0 && dipilih.length < bisaBatal.length}
+            onchange={(e) => (dicentang = e.currentTarget.checked ? bisaBatal.map((r) => r.id) : [])}
+          />
+          Pilih semua ({bisaBatal.length})
+        </label>
+      {/if}
+    </div>
     <ul class="divide-y divide-[var(--zq-line)]" data-testid="daftar-scan">
       {#each rows.slice(0, TAMPIL) as row (row.id)}
         <li class="flex items-center gap-3 px-5 py-2.5 text-sm">
+          {#if row.status === "ok"}
+            <input
+              type="checkbox"
+              class="h-4 w-4 shrink-0 cursor-pointer accent-[var(--zq-indigo)]"
+              aria-label={`Pilih ${row.judul} ${jam(row.waktu)}`}
+              disabled={menunggu > 0}
+              checked={dicentang.includes(row.id)}
+              onchange={(e) => (dicentang = e.currentTarget.checked ? [...dicentang, row.id] : dicentang.filter((id) => id !== row.id))}
+            />
+          {:else}
+            <span class="w-4 shrink-0"></span>
+          {/if}
           <span class="zq-soft w-16 shrink-0 tabular-nums">{jam(row.waktu)}</span>
           <span class="h-3 w-3 shrink-0 rounded-full border border-[var(--zq-line)]" style:background-color={row.hex}></span>
           <div class="min-w-0 flex-1">
@@ -227,8 +264,8 @@
             <p class="truncate text-xs {row.status === 'gagal' ? 'zq-bad' : 'zq-soft'}">{row.status === "batal" ? "Dibatalkan" : row.detail}</p>
           </div>
           {#if row.status === "ok"}
-            <Button variant="outline" size="sm" disabled={menunggu > 0} onclick={() => batal(row)}>
-              {membatalkan === row.id ? "Membatalkan..." : "Batalkan"}
+            <Button variant="outline" size="sm" disabled={menunggu > 0} onclick={() => batal([row])}>
+              {membatalkan.includes(row.id) ? "Membatalkan..." : "Batalkan"}
             </Button>
           {/if}
         </li>
@@ -236,4 +273,13 @@
     </ul>
     {#if rows.length > TAMPIL}<p class="zq-soft border-t border-[var(--zq-line)] px-5 py-2.5 text-xs">Menampilkan {TAMPIL} scan terakhir dari {rows.length}.</p>{/if}
   </section>
+{/if}
+
+{#if dipilih.length > 0}
+  <div class="zq-card fixed right-6 bottom-6 z-20 flex items-center gap-2 p-3 shadow-lg" role="group" aria-label="Scan yang dipilih">
+    <Button variant="ghost" disabled={menunggu > 0} onclick={() => { dicentang = []; fokus({ preventScroll: true }); }}>Kosongkan pilihan</Button>
+    <Button disabled={menunggu > 0} onclick={() => batal(dipilih)}>
+      {membatalkan.length > 0 ? `Membatalkan, sisa ${membatalkan.length}...` : `Batalkan ${dipilih.length} scan`}
+    </Button>
+  </div>
 {/if}

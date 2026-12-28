@@ -116,6 +116,28 @@ test('cetak label, scan masuk, scan keluar, set, hijab satuan, dan batal', async
   await page.reload();
   await expect(jumlah).toHaveText('5', { timeout: 15_000 });
 
+  // Batal banyak sekaligus: halaman tidak melompat ke atas, stok berkurang sejumlah yang dipilih.
+  for (let i = 0; i < 3; i++) await scan(kode.sm);
+  await expect(jumlah).toHaveText('8', { timeout: 15_000 });
+  const daftar = page.getByTestId('daftar-scan');
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
+  await page.getByRole('checkbox', { name: /^Pilih semua/ }).check();
+  await expect(page.getByRole('button', { name: 'Batalkan 8 scan' })).toBeVisible();
+  await page.getByRole('checkbox', { name: /^Pilih semua/ }).uncheck();
+  for (let i = 0; i < 3; i++) await daftar.getByRole('checkbox').nth(i).check();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const posisi = await page.evaluate(() => window.scrollY);
+  expect(posisi).toBeGreaterThan(0);
+  await page.screenshot({ path: info.outputPath('pilih.png') });
+  await page.getByRole('button', { name: 'Batalkan 3 scan' }).click();
+  await expect(jumlah).toHaveText('5', { timeout: 20_000 });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(posisi - 120);
+  expect(await keadaan(page, uji, catatan)).toMatchObject({ baju: 4, hijab: 1 });
+  // Scan saat fokus ada di kotak centang tetap masuk ke kolom scan.
+  await daftar.getByRole('checkbox').first().focus();
+  await scan('8992745320142');
+  await expect(hasil).toContainText('Kode tidak dikenal', { timeout: 15_000 });
+
   // Internet putus: ditolak seketika, tidak menggantung dan tidak tersimpan belakangan.
   await context.setOffline(true);
   await scan(kode.sm);
@@ -169,13 +191,13 @@ test('cetak label, scan masuk, scan keluar, set, hijab satuan, dan batal', async
   expect(await keadaan(page, uji, catatan)).toEqual({ baju: 4, hijab: 1, items: [] });
 
   // Hijab satuan mati sendiri begitu baju di-scan.
-  await page.getByRole('button', { name: /Hijab satuan/ }).click();
+  await page.getByLabel(/Hijab satuan/).check();
   await scan(kode.hijab);
   await expect(hasil).toContainText('Hijab satuan', { timeout: 15_000 });
   expect((await keadaan(page, uji, catatan)).items).toEqual([['hijab', 1, 30000]]);
   await scan(kode.lxl);
   await expect(hasil).toContainText('Baju saja', { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Hijab satuan: mati' })).toBeVisible();
+  await expect(page.getByLabel(/Hijab satuan/)).not.toBeChecked();
 
   // Catatan gabungan tetap bisa dibatalkan lewat fungsi menu Barang Keluar yang lama.
   await modul(page, `

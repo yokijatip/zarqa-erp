@@ -1,47 +1,23 @@
 <script lang="ts">
-  import StarIcon from "@lucide/svelte/icons/star";
-  import Music2Icon from "@lucide/svelte/icons/music-2";
-  import ShoppingBagIcon from "@lucide/svelte/icons/shopping-bag";
+  // Ikon aplikasi resmi dari App Store Indonesia.
+  import shopee from "$lib/assets/kanal/shopee.png";
+  import tiktok from "$lib/assets/kanal/tiktok.png";
+  import lazada from "$lib/assets/kanal/lazada.png";
+  import tokopedia from "$lib/assets/kanal/tokopedia.png";
   import StoreIcon from "@lucide/svelte/icons/store";
   import Globe2Icon from "@lucide/svelte/icons/globe-2";
-  import PackageIcon from "@lucide/svelte/icons/package";
+  import WarehouseIcon from "@lucide/svelte/icons/warehouse";
 
-  let { name, size = "sm" }: { name: string; size?: "sm" | "md" } = $props();
+  let { name, size = "sm" }: { name: string; size?: "sm" | "md" | "lg" } = $props();
 
-  const kind = $derived.by(() => {
-    const key = name.trim().toLowerCase();
-    return key.includes("shopee")
-      ? "shopee"
-      : key.includes("tiktok")
-        ? "tiktok"
-        : key.includes("lazada")
-          ? "lazada"
-          : key.includes("tokopedia")
-            ? "tokopedia"
-            : key.includes("web")
-              ? "web"
-              : key.includes("gudang")
-                ? "gudang"
-                : "custom";
-  });
+  const LOGO = { shopee, tiktok, lazada, tokopedia };
+  const key = $derived(name.trim().toLowerCase());
+  const logo = $derived(Object.entries(LOGO).find(([kanal]) => key.includes(kanal))?.[1]);
+  const Ikon = $derived(key.includes("web") ? Globe2Icon : key.includes("gudang") ? WarehouseIcon : StoreIcon);
 </script>
 
-<span class={`channel-logo channel-logo-${kind} channel-logo-${size}`} aria-hidden="true">
-  {#if kind === "shopee"}
-    <StarIcon class="h-full w-full" fill="currentColor" stroke-width={1.8} />
-  {:else if kind === "tiktok"}
-    <Music2Icon class="h-full w-full" stroke-width={2.2} />
-  {:else if kind === "lazada"}
-    <ShoppingBagIcon class="h-full w-full" stroke-width={2.1} />
-  {:else if kind === "tokopedia"}
-    <StoreIcon class="h-full w-full" stroke-width={2.1} />
-  {:else if kind === "web"}
-    <Globe2Icon class="h-full w-full" stroke-width={2} />
-  {:else if kind === "gudang"}
-    <PackageIcon class="h-full w-full" stroke-width={2} />
-  {:else}
-    <StoreIcon class="h-full w-full" stroke-width={2} />
-  {/if}
+<span class={`channel-logo channel-logo-${size}`} class:channel-logo-ikon={!logo} aria-hidden="true">
+  {#if logo}<img src={logo} alt="" />{:else}<Ikon class="h-3/5 w-3/5" stroke-width={2} />{/if}
 </span>
 
 <style>
@@ -50,50 +26,12 @@
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    border: 1px solid currentColor;
-    border-radius: 0.35rem;
+    overflow: hidden;
+    border-radius: 22%;
   }
-
-  .channel-logo-sm {
-    width: 1.15rem;
-    height: 1.15rem;
-    padding: 0.18rem;
-  }
-
-  .channel-logo-md {
-    width: 1.65rem;
-    height: 1.65rem;
-    padding: 0.28rem;
-  }
-
-  .channel-logo-shopee {
-    color: #ee4d2d;
-    background: #fff1ed;
-  }
-
-  .channel-logo-tiktok {
-    color: #111827;
-    background: #e6fffb;
-  }
-
-  .channel-logo-lazada {
-    color: #1464d2;
-    background: #edf5ff;
-  }
-
-  .channel-logo-tokopedia {
-    color: #008c4a;
-    background: #eafaf1;
-  }
-
-  .channel-logo-web {
-    color: #6d28d9;
-    background: #f4efff;
-  }
-
-  .channel-logo-gudang,
-  .channel-logo-custom {
-    color: #475569;
-    background: #f1f5f9;
-  }
+  .channel-logo img { display: block; width: 100%; height: 100%; }
+  .channel-logo-ikon { color: #1d2b53; background: #e8e1d0; }
+  .channel-logo-sm { width: 1.15rem; height: 1.15rem; }
+  .channel-logo-md { width: 1.65rem; height: 1.65rem; }
+  .channel-logo-lg { width: 2.25rem; height: 2.25rem; }
 </style>

@@ -24,7 +24,7 @@ export function buatPdfLabel(daftar: { kode: KodeBarang; jumlah: number }[], uku
   for (const { kode, jumlah } of daftar) {
     const garis = code128(kode.id);
     const modul = lebarModul(kode.id, lebar);
-    if (modul < TITIK * 2) throw new Error(`Label ${lebar} mm terlalu sempit untuk kode ${kode.id}`);
+    if (modul < TITIK * 2) throw new Error(`Label ${(lebar / 10).toLocaleString('id-ID')} cm terlalu sempit untuk kode ${kode.id}`);
     const keterangan = [kode.nama_warna, kode.ukuran && `Uk. ${kode.ukuran}`].filter(Boolean).join('   ');
 
     for (let i = 0; i < jumlah; i++) {
