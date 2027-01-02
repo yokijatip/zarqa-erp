@@ -278,37 +278,33 @@ test('produksi baju: cutting, stok potongan, jahit, steam, reject diperbaiki, st
   await dialog(page).getByRole('button', { name: 'Mulai Jahit', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Selesaikan Jahit', exact: true }).first()).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Selesaikan Jahit', exact: true }).first().click();
-  await dialog(page).getByRole('button', { name: 'Selesaikan Jahit', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Mulai Steam', exact: true }).first()).toBeVisible({ timeout: 20_000 });
-
-  await page.goto('/produksi/steam');
-  const steamRow = page.getByRole('row').filter({ hasText: modelName }).last();
-  await expect(steamRow).toBeVisible({ timeout: 20_000 });
-  await steamRow.getByRole('button', { name: 'Mulai Steam', exact: true }).click();
-  const steamDialog = dialog(page);
-  await chooseFirstOption(page, steamDialog.getByRole('button', { name: /Pilih petugas/i }).last());
-  await steamDialog.getByRole('button', { name: 'Mulai Steam', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: modelName }).last().getByRole('button', { name: 'Selesaikan', exact: true })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('row').filter({ hasText: modelName }).last().getByRole('button', { name: 'Selesaikan', exact: true }).click();
-  const finalSteamDialog = dialog(page);
-  await finalSteamDialog.locator('input[type="number"]').last().fill('1');
-  await finalSteamDialog.getByRole('button', { name: /Selesaikan & Kirim ke Barang Jadi/i }).click();
-  await expect(page.getByRole('row').filter({ hasText: modelName })).toHaveCount(0, { timeout: 20_000 });
+  const setorJahit = dialog(page);
+  await setorJahit.locator('input[type="number"]').nth(0).fill('1');
+  await setorJahit.locator('input[type="number"]').nth(1).fill('1');
+  await setorJahit.getByRole('button', { name: /Selesaikan & Kirim ke Barang Jadi/i }).click();
+  await expect(setorJahit).not.toBeVisible({ timeout: 20_000 });
 
   await page.goto(jahitBatchUrl);
-  await expect(page.getByRole('button', { name: /1 reject/i })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('button', { name: /1 reject/i }).click();
+  await page.getByRole('button', { name: /1 reject/i }).click({ timeout: 20_000 });
   const rejectDialog = dialog(page);
   await expect(rejectDialog.getByText(/Sisa 1 \/ 1 pcs/i)).toBeVisible({ timeout: 15_000 });
   await rejectDialog.getByRole('button', { name: 'Selesai Diperbaiki', exact: true }).click();
   await expect(rejectDialog.getByText(/Sudah selesai/i)).toBeVisible({ timeout: 20_000 });
 
-  await page.goto('/barang-jadi');
-  await page.locator('input[placeholder="Cari nama model..."]').fill(modelName);
-  await expect(page.getByText(modelName, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
-  await page.getByText(modelName, { exact: true }).first().click();
-  await expect(page.getByText(modelName, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText(/pcs tersedia/i).first()).toBeVisible({ timeout: 20_000 });
+  // Upah: 2 pcs cutting, dan 1 jahit + 1 perbaikan reject. Stok baru bertambah lewat scan.
+  const hasil = await page.evaluate(async (nama) => {
+    const [gaji, jadi] = await Promise.all([
+      import(/* @vite-ignore */ '/src/lib/firebase/penggajian.ts' as string),
+      import(/* @vite-ignore */ '/src/lib/firebase/barang-jadi.ts' as string),
+    ]);
+    const kini = Date.now();
+    const rows = await gaji.getPenggajianPeriode({ start: new Date(kini - 36e5), end: new Date(kini + 36e5) });
+    const pcs = (divisi: string) => rows.filter((r: any) => r.divisi === divisi).flatMap((r: any) => r.breakdown)
+      .filter((b: any) => b.nama_model === nama).reduce((s: number, b: any) => s + b.pcs, 0);
+    const stok = (await jadi.getStokBarangJadi()).filter((s: any) => s.nama_model === nama).reduce((s: number, i: any) => s + i.stok_tersedia, 0);
+    return { cutting: pcs('Cutting'), jahit: pcs('Jahit'), steam: pcs('Steam'), stok };
+  }, modelName);
+  expect(hasil).toEqual({ cutting: 2, jahit: 2, steam: 0, stok: 0 });
 });
 
 test('barang keluar: import PDF membuka dialog hasil, bukan toast error panjang', async ({ page }) => {
