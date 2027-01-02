@@ -5,7 +5,7 @@ import {
   query, orderBy, where,
 } from 'firebase/firestore';
 import { db } from './config';
-import { liveDocs } from './live';
+import { liveDocs, segarkan } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { canonicalUkuran, type HargaJualPerKanal, type ModelBaju, type ModelBajuInput, type UkuranBaju } from '$lib/types';
 
@@ -95,8 +95,23 @@ export async function getModelBajuById(id: string): Promise<ModelBaju | null> {
   return normalizeModel({ id: snap.id, ...snap.data() } as ModelBaju);
 }
 
+// Dua model bernama sama memecah stok, penjualan, dan gaji ke dua tempat.
+async function pastikanNamaUnik(nama: string, kecualiId?: string): Promise<void> {
+  const kunci = (teks: string) => teks.trim().toLowerCase();
+  segarkan(); // cek sebelum simpan harus data server terbaru
+  const semua = await getModelBajuList(false);
+  // Data lama yang sudah dobel tetap boleh diedit selama namanya tidak diganti.
+  const lama = semua.find((m) => m.id === kecualiId);
+  if (lama && kunci(lama.nama_model) === kunci(nama)) return;
+  const kembar = semua.find((m) => m.id !== kecualiId && kunci(m.nama_model) === kunci(nama));
+  if (kembar) {
+    throw new Error(`Model "${kembar.nama_model}" sudah ada${kembar.aktif ? '' : ' (nonaktif), aktifkan kembali model itu'}.`);
+  }
+}
+
 // Tambah model baju baru
 export async function addModelBaju(data: ModelBajuInput): Promise<string> {
+  await pastikanNamaUnik(data.nama_model);
   const ref = await addDoc(collection(db, COL), {
     ...data,
     ukuran_tersedia: [...new Set(data.ukuran_tersedia.map((ukuran) => canonicalUkuran(ukuran)))],
@@ -108,6 +123,7 @@ export async function addModelBaju(data: ModelBajuInput): Promise<string> {
 
 // Edit model baju
 export async function updateModelBaju(id: string, data: Partial<ModelBajuInput>): Promise<void> {
+  if (data.nama_model !== undefined) await pastikanNamaUnik(data.nama_model, id);
   await updateDoc(doc(db, COL, id), {
     ...data,
     ...(data.ukuran_tersedia ? { ukuran_tersedia: [...new Set(data.ukuran_tersedia.map((ukuran) => canonicalUkuran(ukuran)))] } : {}),

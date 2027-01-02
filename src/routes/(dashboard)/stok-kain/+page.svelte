@@ -11,6 +11,9 @@
     restockKain,
     updateStokKain,
     kurangiStokManual,
+    koreksiRestock,
+    bisaDikoreksi,
+    periksaRestock,
     deleteStokKain,
     getRiwayatStokKainPage,
   } from "$lib/firebase/stok-kain";
@@ -20,6 +23,7 @@
   import type { StokKain, Warna, MasterKain, BatchProduksi, RiwayatStokKain } from "$lib/types";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
   import * as Select from "$lib/components/ui/select/index.js";
   import StatCard from "$lib/components/StatCard.svelte";
   import LayersIcon from "@lucide/svelte/icons/layers";
@@ -44,6 +48,9 @@
   let openTambah = $state(false);
   let openMasterKain = $state(false);
   let openRestock = $state(false);
+  // Peringatan salah ketik. Terisi = tombol simpan berubah menjadi konfirmasi.
+  let tPeringatan = $state<string[]>([]);
+  let rPeringatan = $state<string[]>([]);
   let openKurangi = $state(false);
   let openEdit = $state(false);
   let selectedKain = $state<StokKain | null>(null);
@@ -129,6 +136,12 @@
   // Form: kurangi stok
   let kJumlah = $state<number | "">("");
   let kCatatan = $state("");
+
+  // Form: koreksi restock
+  let openKoreksi = $state(false);
+  let koreksiItem = $state<RiwayatStokKain | null>(null);
+  let koJumlah = $state<number | "">("");
+  let koHarga = $state<number | "">("");
 
   // Form: edit kain
   let eNama = $state("");
@@ -434,6 +447,11 @@
   }
 
   // ── Actions ─────────────────────────────────────────────────────────
+  // Kain sejenis biasanya seharga, jadi dipakai sebagai pembanding bila kartunya belum punya harga.
+  function hargaSejenis(namaKain: string) {
+    return stokList.find((k) => k.nama_kain === namaKain && (k.harga_per_unit ?? 0) > 0)?.harga_per_unit;
+  }
+
   async function submitTambah() {
     const selectedMasterKain = getSelectedMasterKain(fMasterKainId);
     const stokAwal = Number(fStok);
@@ -446,6 +464,10 @@
       hargaPerUnit <= 0
     )
       return;
+    if (tPeringatan.length === 0) {
+      tPeringatan = periksaRestock(stokAwal, hargaPerUnit, hargaSejenis(selectedMasterKain.nama_kain), []);
+      if (tPeringatan.length > 0) return;
+    }
     saving = true;
     try {
       const selectedWarna = getSelectedWarna(fWarnaId);
@@ -500,6 +522,16 @@
       const jumlah = Number(rJumlah);
       const hargaPerUnit = rHargaPerUnit !== "" ? Number(rHargaPerUnit) : (selectedKain.harga_per_unit ?? 0);
       const tanggalBeli = rTanggalBeli ? new Date(`${rTanggalBeli}T00:00:00`) : new Date();
+      if (rPeringatan.length === 0) {
+        const { items } = await getRiwayatStokKainPage(selectedKain.id, null, 20);
+        rPeringatan = periksaRestock(
+          jumlah,
+          Number(rHargaPerUnit) || 0,
+          selectedKain.harga_per_unit || hargaSejenis(selectedKain.nama_kain),
+          items,
+        );
+        if (rPeringatan.length > 0) return;
+      }
       await restockKain(selectedKain.id, Number(rJumlah), {
         catatan: rCatatan.trim() || undefined,
         tanggal_beli: rTanggalBeli || undefined,
@@ -545,6 +577,7 @@
     fStok = "";
     fHargaPerUnit = "";
     fCatatan = "";
+    tPeringatan = [];
     openTambah = true;
     void refreshFormMasters();
   }
@@ -581,6 +614,7 @@
     rSupplier = "";
     rHargaPerUnit = "";
     rCatatPembelian = true;
+    rPeringatan = [];
     openRestock = true;
   }
 
@@ -608,6 +642,35 @@
       showSuccess(`Stok ${nama} dikurangi ${jumlah} ${satuan}.`);
     } catch (e: unknown) {
       showError(e instanceof Error ? e.message : "Gagal mengurangi stok.");
+    } finally {
+      saving = false;
+    }
+  }
+
+  function bukaKoreksi(item: RiwayatStokKain) {
+    koreksiItem = item;
+    koJumlah = item.jumlah_dikoreksi ?? item.jumlah;
+    koHarga = item.harga_per_unit ?? "";
+    openRiwayat = false;
+    openKoreksi = true;
+  }
+
+  async function submitKoreksi() {
+    if (!riwayatKain || !koreksiItem || koJumlah === "" || koJumlah == null) return;
+    saving = true;
+    try {
+      await koreksiRestock(riwayatKain.id, koreksiItem, {
+        jumlah: Number(koJumlah),
+        harga_per_unit: Number(koHarga) || 0,
+      });
+      stokKainCache.invalidate();
+      kasTransaksiCache.invalidate();
+      await load(true);
+      openKoreksi = false;
+      koreksiItem = null;
+      showSuccess(`Restock ${riwayatKain.nama_kain} berhasil dikoreksi.`);
+    } catch (e: unknown) {
+      showError(e instanceof Error ? e.message : "Gagal mengoreksi restock.");
     } finally {
       saving = false;
     }
@@ -1173,6 +1236,17 @@
 </div>
 
 <!-- ── Dialog: Tambah Kain ──────────────────────────────────────── -->
+{#snippet peringatanInput(daftar: string[])}
+  {#if daftar.length > 0}
+    <div role="alert" class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+      <p class="font-medium">Periksa lagi sebelum disimpan</p>
+      {#each daftar as teks}
+        <p class="mt-1 text-xs leading-relaxed">{teks}</p>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 <Dialog.Root bind:open={openTambah}>
   <Dialog.Content class="flex max-h-[calc(100vh-2rem)] max-w-md flex-col overflow-hidden">
     <Dialog.Header class="shrink-0">
@@ -1199,7 +1273,10 @@
         <Select.Root
           type="single"
           value={fMasterKainId || undefined}
-          onValueChange={(val) => (fMasterKainId = val ?? "")}
+          onValueChange={(val) => {
+            fMasterKainId = val ?? "";
+            tPeringatan = [];
+          }}
         >
           <Select.Trigger class="w-full" id="jenis-kain">
             {#if fMasterKainId && getSelectedMasterKain(fMasterKainId)}
@@ -1325,6 +1402,7 @@
           min="1"
           placeholder="0"
           bind:value={fStok}
+          oninput={() => (tPeringatan = [])}
           class="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
         />
       </div>
@@ -1342,6 +1420,7 @@
           min="1"
           placeholder="0"
           bind:value={fHargaPerUnit}
+          oninput={() => (tPeringatan = [])}
           class="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
         />
       </div>
@@ -1364,6 +1443,7 @@
       </div>
     </div>
 
+    {@render peringatanInput(tPeringatan)}
     <Dialog.Footer class="shrink-0 gap-2 border-t border-gray-100 pt-4">
       <Button variant="outline" onclick={() => (openTambah = false)}>
         Batal
@@ -1394,7 +1474,7 @@
           </svg>
           Menyimpan...
         {:else}
-          Simpan Kain
+          {tPeringatan.length > 0 ? "Ya, Angkanya Benar" : "Simpan Kain"}
         {/if}
       </Button>
     </Dialog.Footer>
@@ -1472,15 +1552,15 @@
 </Dialog.Root>
 
 <Dialog.Root bind:open={openRestock}>
-  <Dialog.Content class="max-w-md">
-    <Dialog.Header>
+  <Dialog.Content class="flex max-h-[calc(100dvh-2rem)] max-w-md flex-col overflow-hidden">
+    <Dialog.Header class="shrink-0">
       <Dialog.Title>Restock Kain</Dialog.Title>
       <Dialog.Description>
         Tambah stok kain yang sudah terdaftar.
       </Dialog.Description>
     </Dialog.Header>
 
-    <div class="max-h-[calc(85vh-10rem)] overflow-y-auto space-y-4 pr-1">
+    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
       {#if selectedKain}
         <div class="rounded-xl border border-gray-100 bg-gray-50 p-4">
           <p class="text-xs font-medium uppercase tracking-wider text-gray-500">
@@ -1541,6 +1621,7 @@
           min="1"
           placeholder="0"
           bind:value={rJumlah}
+          oninput={() => (rPeringatan = [])}
           class="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
         />
         {#if selectedKain && rJumlah !== "" && Number(rJumlah) > 0}
@@ -1618,6 +1699,7 @@
           min="0"
           placeholder="0"
           bind:value={rHargaPerUnit}
+          oninput={() => (rPeringatan = [])}
           class="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
         />
         <p class="mt-1 text-xs text-gray-400">
@@ -1642,7 +1724,8 @@
       </label>
     </div>
 
-    <Dialog.Footer class="gap-2">
+    {@render peringatanInput(rPeringatan)}
+    <Dialog.Footer class="shrink-0 gap-2">
       <Button variant="outline" onclick={() => (openRestock = false)}>
         Batal
       </Button>
@@ -1650,7 +1733,7 @@
         onclick={submitRestock}
         disabled={saving || rJumlah === "" || Number(rJumlah) <= 0}
       >
-        {saving ? "Menyimpan..." : "Restock Sekarang"}
+        {saving ? "Menyimpan..." : rPeringatan.length > 0 ? "Ya, Angkanya Benar" : "Restock Sekarang"}
       </Button>
     </Dialog.Footer>
   </Dialog.Content>
@@ -1662,7 +1745,7 @@
     <Dialog.Header>
       <Dialog.Title>Kurangi Stok</Dialog.Title>
       <Dialog.Description>
-        Koreksi stok kain jika ada kesalahan input atau pengurangan fisik.
+        Untuk kain rusak, hilang, atau selisih fisik. Kas tidak berubah. Kalau salah input restock, buka Riwayat lalu pilih Koreksi.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -1750,7 +1833,7 @@
         <textarea
           id="catatan-kurangi"
           rows="3"
-          placeholder="Contoh: Koreksi input salah, kain rusak/hilang..."
+          placeholder="Contoh: Kain rusak atau hilang..."
           bind:value={kCatatan}
           class="w-full resize-none rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
         ></textarea>
@@ -1770,6 +1853,45 @@
         class="bg-orange-500 hover:bg-orange-600"
       >
         {saving ? "Menyimpan..." : "Kurangi Stok"}
+      </Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
+
+<!-- ── Dialog: Koreksi Restock ──────────────────────────────────── -->
+<Dialog.Root bind:open={openKoreksi}>
+  <Dialog.Content class="max-w-md">
+    <Dialog.Header>
+      <Dialog.Title>Koreksi Restock</Dialog.Title>
+      <Dialog.Description>
+        {riwayatKain?.nama_kain}{riwayatKain?.nama_warna ? ` · ${riwayatKain.nama_warna}` : ""}. Stok dan transaksi kas restock ini ikut dibetulkan.
+      </Dialog.Description>
+    </Dialog.Header>
+    <div class="space-y-4">
+      <div>
+        <label for="koreksi-jumlah" class="mb-1.5 block text-sm font-medium text-gray-700">Jumlah yang benar ({riwayatKain?.satuan})</label>
+        <Input id="koreksi-jumlah" type="number" min="0" step="any" bind:value={koJumlah} />
+        <p class="mt-1 text-xs text-gray-500">Isi 0 untuk membatalkan restock ini.</p>
+      </div>
+      <div>
+        <label for="koreksi-harga" class="mb-1.5 block text-sm font-medium text-gray-700">Harga beli per {riwayatKain?.satuan}</label>
+        <Input id="koreksi-harga" type="number" min="0" step="any" bind:value={koHarga} />
+      </div>
+      <p class="text-sm text-gray-700">
+        Total pembelian: <span class="font-semibold">{formatRupiah(Number(koJumlah || 0) * Number(koHarga || 0))}</span>
+      </p>
+      {#if errorMsg}
+        <p class="text-sm text-red-700" role="alert">{errorMsg}</p>
+      {/if}
+    </div>
+    <Dialog.Footer class="gap-2">
+      <Button variant="outline" onclick={() => (openKoreksi = false)}>Batal</Button>
+      <Button
+        variant={Number(koJumlah) === 0 ? "destructive" : "default"}
+        onclick={submitKoreksi}
+        disabled={saving || koJumlah === "" || koJumlah == null || Number(koJumlah) < 0}
+      >
+        {saving ? "Menyimpan..." : Number(koJumlah) === 0 ? "Batalkan Restock" : "Simpan Koreksi"}
       </Button>
     </Dialog.Footer>
   </Dialog.Content>
@@ -1977,7 +2099,7 @@
       <div class="max-h-[60vh] overflow-y-auto">
         <div class="space-y-2 py-1 pr-1">
           {#each riwayatList as item}
-            {@const isRestock = item.tipe === "restock"}
+            {@const isRestock = item.tipe === "restock" || item.tipe === "stok_awal"}
             {@const isProduksi = item.tipe === "pemakaian_produksi"}
             <div
               class="flex items-start gap-3 rounded-xl border border-gray-100 p-3"
@@ -2048,7 +2170,9 @@
                         ? 'text-blue-700'
                         : 'text-orange-700'}"
                   >
-                    {isRestock
+                    {item.tipe === "stok_awal"
+                      ? "Stok Awal"
+                      : isRestock
                       ? "Restock"
                       : isProduksi
                         ? "Pemakaian Produksi"
@@ -2111,6 +2235,18 @@
                   <span class="text-gray-300">·</span>
                   <span>{formatTanggal(item.timestamp)}</span>
                 </div>
+                {#if item.jumlah_dikoreksi != null && item.jumlah_dikoreksi !== item.jumlah}
+                  <p class="mt-1 text-xs font-medium text-orange-700">
+                    {item.jumlah_dikoreksi === 0
+                      ? "Restock dibatalkan"
+                      : `Dikoreksi menjadi ${item.jumlah_dikoreksi.toLocaleString("id-ID")} ${riwayatKain?.satuan}`}
+                  </p>
+                {/if}
+                {#if bisaDikoreksi(item)}
+                  <Button variant="outline" size="sm" class="mt-2 h-7 px-2 text-xs" onclick={() => bukaKoreksi(item)}>
+                    Koreksi
+                  </Button>
+                {/if}
               </div>
             </div>
           {/each}

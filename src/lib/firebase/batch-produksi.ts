@@ -16,7 +16,7 @@ import { liveDocs } from './live';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
 import { createRejectItemsInTransaction } from './reject-items';
 import { canonicalUkuran, ukuranAliases, type BatchProduksi, type BatchProduksiInput, type StatusBatch, type RiwayatProses, type PenugasanWorker, type DetailUkuran, type KainDigunakan, type ModelBaju, type SumberCutting, type RejectAttribusi } from '$lib/types';
-import { pilihDokumenStok } from './stok-util';
+import { pelaku, pilihDokumenStok } from './stok-util';
 import { kodeBatch, kodeDasar } from '$lib/kode-batch';
 import { potongLot } from '$lib/sumber-lot';
 
@@ -231,6 +231,28 @@ function totalBatchPcs(batch: Pick<BatchProduksi, 'jenis_produk' | 'jumlah_targe
   return totalDetailUkuran(batch.detail_ukuran ?? []);
 }
 
+// Halaman yang terbuka lama bisa mengirim status atau sisa pcs yang sudah basi.
+// Pcs berlebih langsung menjadi upah berlebih, jadi ditolak di sini (sama dengan Android).
+function pastikanSetoranWajar(
+  batch: BatchProduksi,
+  riwayat: Pick<RiwayatProses, 'status_dari' | 'pcs_berhasil' | 'pcs_reject'>,
+): void {
+  if (riwayat.status_dari && riwayat.status_dari !== batch.status) {
+    throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
+  }
+  const berhasil = riwayat.pcs_berhasil ?? 0;
+  const reject = riwayat.pcs_reject ?? 0;
+  if (berhasil < 0 || reject < 0) throw new Error('Jumlah pcs tidak boleh negatif');
+  const sisaTercatat = batch.pcs_saat_ini ?? batch.total_pcs ?? 0;
+  // Target hijab tidak ikut turun saat setor parsial, jadi hanya baju yang dibandingkan dengan rinciannya.
+  const sisa = batch.jenis_produk === 'hijab' ? sisaTercatat : Math.max(sisaTercatat, totalBatchPcs(batch));
+  // Hasil cutting dihitung terpisah dari reject-nya.
+  const disetor = batch.status.startsWith('CUTTING') ? Math.max(berhasil, reject) : berhasil + reject;
+  if (disetor > sisa) {
+    throw new Error(`Jumlah disetor ${disetor} pcs melebihi sisa batch ${sisa} pcs. Muat ulang halaman lalu coba lagi.`);
+  }
+}
+
 function stokKainRiwayatPayload(
   batchId: string,
   data: Pick<BatchProduksiInput, 'model_id' | 'nama_model' | 'nama_warna' | 'detail_ukuran'>,
@@ -251,6 +273,7 @@ function stokKainRiwayatPayload(
       pcs: du.jumlah_pcs,
     })),
     catatan: `Order cutting: ${data.nama_model}`,
+    ...pelaku(),
     timestamp: serverTimestamp(),
   };
 }
@@ -712,6 +735,7 @@ export async function updateStatusBatch(
     if (batch.status === 'PENDING_KAIN' && statusBaru === 'CUTTING_IN_PROGRESS') {
       throw new Error('Lengkapi pembagian kain sebelum mulai cutting.');
     }
+    pastikanSetoranWajar(batch, riwayat);
 
     // Batch baru sudah memotong kain saat order dibuat. Ini fallback untuk data lama.
     type KainEntry = {
@@ -1213,6 +1237,16 @@ function buildStokHijabDocId(modelId: string, warnaId?: string, namaWarna?: stri
   return `${modelId}__${warna}`;
 }
 
+// Kartu yang dibuat manual di menu Stok Hijab punya ID acak. Cari itu dulu,
+// supaya model + warna yang sama tidak punya dua kartu stok.
+async function cariStokHijabRef(batch: BatchProduksi): Promise<DocumentReference> {
+  if (batch.stok_hijab_id) return doc(db, 'stok_hijab', batch.stok_hijab_id);
+  const modelId = batch.model_hijab_id || batch.model_id;
+  const snap = await getDocs(query(collection(db, 'stok_hijab'), where('model_hijab_id', '==', modelId)));
+  const ada = snap.docs.find((d) => (d.data().nama_warna ?? '') === (batch.nama_warna ?? ''));
+  return ada?.ref ?? doc(db, 'stok_hijab', buildStokHijabDocId(modelId, batch.warna_id, batch.nama_warna));
+}
+
 // Stok baru bertambah saat label di-scan masuk. Hijab yang belum punya dokumen stok
 // dibuatkan dengan isi 0, supaya muncul di menu Label Barcode.
 function siapkanStokHijab(
@@ -1252,11 +1286,7 @@ async function completeBatchHijabProduksi(
 
   const batchRef = doc(db, COL, batchId);
   const modelRef = doc(db, 'model_hijab', batch.model_hijab_id);
-  const stokRef = doc(
-    db,
-    'stok_hijab',
-    batch.stok_hijab_id || buildStokHijabDocId(batch.model_hijab_id, batch.warna_id, batch.nama_warna),
-  );
+  const stokRef = await cariStokHijabRef(batch);
   const riwayatBatchRef = doc(collection(db, COL, batchId, 'riwayat_proses'));
 
   await runTransaction(db, async (transaction) => {
@@ -1282,6 +1312,7 @@ async function completeBatchHijabProduksi(
     ) {
       throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
     }
+    pastikanSetoranWajar(currentBatch, riwayat);
 
     const pcsBerhasil = Math.max(0, Math.floor(Number(riwayat.pcs_berhasil) || 0));
 
@@ -1380,13 +1411,7 @@ export async function recordSteamPartialProgress(
     }
   }
 
-  const stokHijabRef = batch.jenis_produk === 'hijab'
-    ? doc(
-        db,
-        'stok_hijab',
-        batch.stok_hijab_id || buildStokHijabDocId(batch.model_hijab_id || batch.model_id, batch.warna_id, batch.nama_warna),
-      )
-    : null;
+  const stokHijabRef = batch.jenis_produk === 'hijab' ? await cariStokHijabRef(batch) : null;
   const modelHijabRef = batch.jenis_produk === 'hijab' && batch.model_hijab_id
     ? doc(db, 'model_hijab', batch.model_hijab_id)
     : null;
@@ -1566,6 +1591,7 @@ export async function completeBatchProduksi(
     ) {
       throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
     }
+    pastikanSetoranWajar(currentBatch, riwayat);
 
     transaction.update(batchRef, {
       status: 'COMPLETED' as StatusBatch,
@@ -1712,6 +1738,7 @@ export async function deleteBatchProduksi(batchId: string): Promise<void> {
           model_id: batch.model_id,
           nama_model: batch.nama_model,
           ...(batch.nama_warna ? { nama_warna: batch.nama_warna } : {}),
+          ...pelaku(),
           timestamp: serverTimestamp(),
         });
       }
@@ -1792,17 +1819,10 @@ export async function editKuantitasBatch(
   }
 
   const isHijab = batch.jenis_produk === 'hijab';
-  const oldTotal = totalBatchPcs(batch);
   const newTotal = isHijab
     ? Math.max(0, Math.floor(Number(newJumlahTarget) || 0))
     : newDetailUkuran.reduce((s, du) => s + du.jumlah_pcs, 0);
   if (newTotal <= 0) throw new Error('Total pcs harus lebih dari 0');
-
-  const newKainDigunakan = batch.kain_digunakan.map(kd => {
-    // Proporsionalkan jumlah kain berdasarkan perubahan jumlah pcs
-    const jumlahBaru = parseFloat((kd.jumlah_dipakai * (newTotal / oldTotal)).toFixed(2));
-    return { ...kd, jumlah_dipakai: jumlahBaru };
-  });
 
   const batchRef = doc(db, COL, batchId);
   const riwayatRef = doc(collection(db, COL, batchId, 'riwayat_proses'));
@@ -1812,12 +1832,23 @@ export async function editKuantitasBatch(
     if (!batchSnap.exists()) throw new Error('Batch tidak ditemukan');
 
     const currentBatch = normalizeBatchSnapshot(batchSnap.id, batchSnap.data());
-    if (currentBatch.status === 'COMPLETED') throw new Error('Batch selesai tidak dapat diedit');
+    if (currentBatch.status !== batch.status || currentBatch.stok_potongan_synced) {
+      throw new Error('Status batch sudah berubah, muat ulang halaman lalu coba lagi');
+    }
+
+    // Dihitung dari data terbaru: dua edit beruntun tidak boleh memakai kain versi lama.
+    const oldTotal = totalBatchPcs(currentBatch);
+    const kainLama = gabungkanKainDigunakan(currentBatch.kain_digunakan);
+    const newKainDigunakan = kainLama.map((kd) => ({
+      ...kd,
+      // Proporsionalkan jumlah kain berdasarkan perubahan jumlah pcs
+      jumlah_dipakai: oldTotal > 0 ? parseFloat((kd.jumlah_dipakai * (newTotal / oldTotal)).toFixed(2)) : kd.jumlah_dipakai,
+    }));
 
     // Sesuaikan stok kain jika kain sudah dipakai oleh batch ini.
     if (!currentBatch.dari_potongan && (currentBatch.stok_kain_dipotong || STATUSES_KAIN_SUDAH_DIPOTONG.has(currentBatch.status))) {
       const kainSnapshots = await Promise.all(
-        currentBatch.kain_digunakan.map(async (kainDigunakan, i) => {
+        kainLama.map(async (kainDigunakan, i) => {
           const oldJumlah = parseFloat(kainDigunakan.jumlah_dipakai.toFixed(2));
           const selisih = parseFloat((oldJumlah - newKainDigunakan[i].jumlah_dipakai).toFixed(2));
           if (selisih === 0) return null;
@@ -1843,17 +1874,15 @@ export async function editKuantitasBatch(
         if (!entry) continue;
         const { selisih, kainRef, kainSnap } = entry;
         const kain = kainSnap.data() as { stok_tersedia: number; stok_terpakai: number };
+        const stokBaru = bulatStok(kain.stok_tersedia + selisih);
         transaction.update(kainRef, {
-          stok_tersedia: selisih > 0
-            ? kain.stok_tersedia + selisih
-            : kain.stok_tersedia - Math.abs(selisih),
+          stok_tersedia: stokBaru,
           stok_terpakai: selisih > 0
             ? Math.max(0, kain.stok_terpakai - selisih)
             : kain.stok_terpakai + Math.abs(selisih),
           updatedAt: serverTimestamp(),
         });
         if (selisih !== 0) {
-          const stokBaru = selisih > 0 ? kain.stok_tersedia + selisih : kain.stok_tersedia - Math.abs(selisih);
           transaction.set(doc(collection(db, 'stok_kain', entry.kainRef.id, 'riwayat')), {
             tipe: selisih > 0 ? 'restock' : 'pemakaian_produksi',
             jumlah: Math.abs(selisih),
@@ -1866,6 +1895,7 @@ export async function editKuantitasBatch(
             model_id: currentBatch.model_id,
             nama_model: currentBatch.nama_model,
             ...(currentBatch.nama_warna ? { nama_warna: currentBatch.nama_warna } : {}),
+            ...pelaku(),
             timestamp: serverTimestamp(),
           });
         }

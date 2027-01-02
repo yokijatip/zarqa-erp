@@ -849,9 +849,9 @@
       await load(true);
       openForm = false;
       resetForm();
-    } catch {
+    } catch (e) {
       showError(
-        isEditing ? "Gagal memperbarui model." : "Gagal menambahkan model.",
+        e instanceof Error ? e.message : isEditing ? "Gagal memperbarui model." : "Gagal menambahkan model.",
       );
     } finally {
       saving = false;

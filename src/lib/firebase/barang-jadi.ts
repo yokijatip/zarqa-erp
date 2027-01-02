@@ -11,7 +11,7 @@ import { canonicalUkuran, ukuranAliases, getStokHijabIdUntukWarna, resolveStokHi
 import { pastikanPeriodeTerbuka } from './keuangan';
 import { DEFAULT_KANAL_PENJUALAN, adminFeeForChannel, channelIdForName, getKanalPenjualan, netSalesValue } from './penjualan';
 import { hargaJualKanalUntukUkuran, hargaJualVarianKanalUntukUkuran, modeHargaVarian } from '$lib/sales/penjualan';
-import { pilihDokumenStok } from './stok-util';
+import { pelaku, pilihDokumenStok } from './stok-util';
 
 const COL_RIWAYAT = 'riwayat_barang_jadi';
 
@@ -167,6 +167,7 @@ export function addHijabHistory(
 ) {
   const historyRef = doc(collection(db, COL_HIJAB, hijabId, 'riwayat'));
   transaction.set(historyRef, {
+    ...pelaku(),
     ...data,
     timestamp: serverTimestamp(),
   });
@@ -955,6 +956,22 @@ async function findHijabStockRef(item: BarangKeluarItem): Promise<ReturnType<typ
   return candidates[0]?.ref ?? null;
 }
 
+// Item dipilih lewat nomor urut. Bila catatannya sudah diubah orang lain, nomor yang sama
+// bisa menunjuk barang lain, jadi isinya dicocokkan dulu sebelum stok disentuh.
+function pastikanItemSama(a: BarangKeluarItem | undefined, b: BarangKeluarItem | undefined): void {
+  const sidik = (item: BarangKeluarItem | undefined) => item && JSON.stringify([
+    item.status === 'pending',
+    item.model_id,
+    item.nama_warna ?? '',
+    item.varian_id ?? '',
+    item.total_pcs,
+    item.detail_keluar.map((d) => [d.ukuran, d.jumlah_pcs]),
+  ]);
+  if (sidik(a) !== sidik(b)) {
+    throw new Error('Catatan ini sudah diubah orang lain. Muat ulang halaman lalu coba lagi.');
+  }
+}
+
 async function prosesPendingHijabBarangKeluar(
   keluarRef: ReturnType<typeof doc>,
   itemIndex: number,
@@ -982,6 +999,7 @@ async function prosesPendingHijabBarangKeluar(
     if (!pendingItem || pendingItem.status !== 'pending' || pendingItem.jenis_produk !== 'hijab') {
       throw new Error('Item pending hijab tidak ditemukan atau sudah diproses');
     }
+    pastikanItemSama(target, pendingItem);
 
     const stokSnap = await transaction.get(stokRef);
     if (!stokSnap.exists()) throw new Error(`Stok hijab "${pendingItem.nama_hijab ?? pendingItem.nama_model}" tidak ditemukan`);
@@ -1045,6 +1063,7 @@ export async function prosesPendingBarangKeluar(
   id: string,
   itemIndex: number,
   riwayatMeta?: { uid: string; nama: string },
+  dilihat?: BarangKeluarItem,
 ): Promise<{ processedPcs: number; remainingPendingPcs: number }> {
   const keluarRef = doc(db, COL_KELUAR, id);
   const keluarSnap = await getDoc(keluarRef);
@@ -1071,6 +1090,7 @@ export async function prosesPendingBarangKeluar(
   if (!target || target.status !== 'pending') {
     throw new Error('Item pending tidak ditemukan atau sudah diproses');
   }
+  if (dilihat) pastikanItemSama(dilihat, target);
   validateManagedHijabComponents([target]);
   if (target.jenis_produk === 'hijab') {
     return prosesPendingHijabBarangKeluar(keluarRef, itemIndex, target, riwayatMeta);
@@ -1117,6 +1137,7 @@ export async function prosesPendingBarangKeluar(
     if (!storedPendingItem || storedPendingItem.status !== 'pending') {
       throw new Error('Item pending tidak ditemukan atau sudah diproses');
     }
+    pastikanItemSama(target, storedPendingItem);
     const pendingItem: BarangKeluarItem = {
       ...storedPendingItem,
       ...(target.komponen_varian ? { komponen_varian: target.komponen_varian } : {}),
@@ -1336,6 +1357,14 @@ export async function batalBarangKeluar(
   for (const usage of hijabUsage) hijabRefs.set(usage.id, doc(db, COL_HIJAB, usage.id));
 
   await runTransaction(db, async (transaction) => {
+    // Tanpa baca ulang ini, dua pembatalan bersamaan mengembalikan stok dua kali.
+    const terbaruSnap = await transaction.get(keluarRef);
+    if (!terbaruSnap.exists()) throw new Error('Catatan barang keluar sudah dibatalkan');
+    const terbaru = normalizeBarangKeluarSnapshot(terbaruSnap.id, terbaruSnap.data()).items ?? [];
+    for (let i = 0; i < Math.max(terbaru.length, keluar.items?.length ?? 0); i++) {
+      pastikanItemSama(keluar.items?.[i], terbaru[i]);
+    }
+
     // Baca semua stok dulu, baru tulis
     const stokSnapshots = new Map<string, { ref: ReturnType<typeof doc>; data: StokBarangJadi }>();
     for (const [key, ref] of stokRefs) {
@@ -1352,7 +1381,7 @@ export async function batalBarangKeluar(
       const stockModelId = stokModelId(item);
       for (const detail of item.detail_keluar) {
         const entry = stokSnapshots.get(`${stockModelId}|${item.nama_warna ?? ''}|${detail.ukuran}`);
-        if (!entry) continue;
+        if (!entry) throw new Error(`Stok ${item.nama_model} ukuran ${detail.ukuran} tidak ditemukan`);
         const { ref, data } = entry;
         const stokSesudah = data.stok_tersedia + detail.jumlah_pcs;
 
@@ -1373,6 +1402,8 @@ export async function batalBarangKeluar(
           transaction.set(riwayatRef, {
             model_id: item.model_id,
             nama_model: item.nama_model,
+            ...(item.nama_warna ? { nama_warna: item.nama_warna } : {}),
+            ...(item.kode_hex_warna ? { kode_hex_warna: item.kode_hex_warna } : {}),
             ukuran: detail.ukuran,
             tipe: 'batal_keluar' as TipeRiwayatBarangJadi,
             jumlah: detail.jumlah_pcs,
@@ -1391,7 +1422,7 @@ export async function batalBarangKeluar(
 
     for (const usage of hijabUsage) {
       const snapshot = hijabSnapshots.get(usage.id);
-      if (!snapshot) continue;
+      if (!snapshot) throw new Error(`Stok hijab ${usage.nama} tidak ditemukan`);
       const stokSesudah = snapshot.data.stok_tersedia + usage.jumlah;
       transaction.update(snapshot.ref, {
         stok_tersedia: stokSesudah,
@@ -1415,6 +1446,7 @@ export async function batalItemBarangKeluar(
   id: string,
   itemIndex: number,
   riwayatMeta?: { uid: string; nama: string; catatan?: string },
+  dilihat?: BarangKeluarItem,
 ): Promise<{ deleted: boolean }> {
   const keluarRef = doc(db, COL_KELUAR, id);
   const keluarSnap = await getDoc(keluarRef);
@@ -1440,6 +1472,7 @@ export async function batalItemBarangKeluar(
   const hydratedInitialItems = await hydrateAutoHijabComponents(initialItems);
   const target = hydratedInitialItems[itemIndex];
   if (!target) throw new Error('Item barang keluar tidak ditemukan');
+  if (dilihat) pastikanItemSama(dilihat, target);
   if (target.status !== 'pending') validateManagedHijabComponents([target]);
 
   const stokRefs = new Map<string, ReturnType<typeof doc>>();
@@ -1467,6 +1500,7 @@ export async function batalItemBarangKeluar(
         : initialItems;
     const currentTarget = items[itemIndex];
     if (!currentTarget) throw new Error('Item barang keluar tidak ditemukan');
+    pastikanItemSama(target, currentTarget);
 
     const stokSnapshots = new Map<string, { ref: ReturnType<typeof doc>; data: StokBarangJadi }>();
     for (const [key, ref] of stokRefs) {
@@ -1483,9 +1517,10 @@ export async function batalItemBarangKeluar(
       const stockModelId = stokModelId(currentTarget);
       for (const detail of currentTarget.detail_keluar) {
         const entry = stokSnapshots.get(`${stockModelId}|${currentTarget.nama_warna ?? ''}|${detail.ukuran}`);
-        if (!entry) continue;
+        if (!entry) throw new Error(`Stok ${currentTarget.nama_model} ukuran ${detail.ukuran} tidak ditemukan`);
         const { ref, data } = entry;
         const stokSesudah = data.stok_tersedia + detail.jumlah_pcs;
+        const totalKeluar = Math.max(0, data.total_keluar - detail.jumlah_pcs);
         const sumber_produksi = (detail.sumber ?? []).reduce(
           (queue, lot) => appendSumberProduksiLot(queue, lot),
           data.sumber_produksi ?? [],
@@ -1493,7 +1528,7 @@ export async function batalItemBarangKeluar(
 
         transaction.update(ref, {
           stok_tersedia: stokSesudah,
-          total_keluar: Math.max(0, data.total_keluar - detail.jumlah_pcs),
+          total_keluar: totalKeluar,
           sumber_produksi,
           updatedAt: serverTimestamp(),
         });
@@ -1516,12 +1551,14 @@ export async function batalItemBarangKeluar(
             timestamp: serverTimestamp(),
           });
         }
+        // Ukuran lama (mis. L dan XL) bisa jatuh ke dokumen stok yang sama; hitung bertumpuk.
+        Object.assign(data, { stok_tersedia: stokSesudah, total_keluar: totalKeluar, sumber_produksi });
       }
     }
 
     for (const usage of hijabUsage) {
       const snapshot = hijabSnapshots.get(usage.id);
-      if (!snapshot) continue;
+      if (!snapshot) throw new Error(`Stok hijab ${usage.nama} tidak ditemukan`);
       const stokSesudah = snapshot.data.stok_tersedia + usage.jumlah;
       transaction.update(snapshot.ref, {
         stok_tersedia: stokSesudah,
@@ -1576,6 +1613,7 @@ export async function returBarangKeluarItem(
   itemIndex: number,
   detailRetur: { ukuran: string; jumlah_pcs: number }[],
   riwayatMeta?: { uid: string; nama: string; catatan?: string },
+  dilihat?: BarangKeluarItem,
 ): Promise<{ deleted: boolean }> {
   const normalized = detailRetur
     .map((item) => ({ ukuran: canonicalUkuran(item.ukuran), jumlah_pcs: Math.floor(Number(item.jumlah_pcs) || 0) }))
@@ -1606,6 +1644,7 @@ export async function returBarangKeluarItem(
   const hydratedItems = await hydrateAutoHijabComponents(initialItems);
   const target = hydratedItems[itemIndex];
   if (!target) throw new Error('Item barang keluar tidak ditemukan');
+  if (dilihat) pastikanItemSama(dilihat, target);
   if (target.status === 'pending') throw new Error('Item pending tidak bisa diretur. Batalkan pending dari detail order.');
   validateManagedHijabComponents([target]);
   const returnStockModelId = stokModelId(target);
@@ -1632,6 +1671,7 @@ export async function returBarangKeluarItem(
       freshKeluar.items && freshKeluar.items.length > 0 ? freshKeluar.items : initialItems;
     const currentTarget = items[itemIndex];
     if (!currentTarget) throw new Error('Item barang keluar tidak ditemukan');
+    pastikanItemSama(target, currentTarget);
     if (currentTarget.status === 'pending') throw new Error('Item pending tidak bisa diretur');
 
     const returByUkuran = new Map(normalized.map((item) => [item.ukuran, item.jumlah_pcs]));

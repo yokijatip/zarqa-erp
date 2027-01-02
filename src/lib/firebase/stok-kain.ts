@@ -1,11 +1,12 @@
 // src/lib/firebase/stok-kain.ts
 import {
   collection, doc, getDocs, getDoc,
-  updateDoc, deleteDoc, serverTimestamp, runTransaction,
-  query, orderBy, limit, onSnapshot, deleteField, Timestamp,
+  updateDoc, serverTimestamp, runTransaction,
+  query, where, orderBy, limit, onSnapshot, deleteField, Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './config';
+import { pelaku } from './stok-util';
 import { liveDocs, segarkan } from './live';
 import { pastikanPeriodeTerbuka } from './keuangan';
 import { getCursorPage, type FirestoreCursor, type CursorPage } from './pagination';
@@ -120,6 +121,7 @@ export async function addStokKain(
         stok_sesudah: data.stok_tersedia,
         catatan: 'Stok awal',
         ...(data.harga_per_unit != null && data.harga_per_unit > 0 ? { harga_per_unit: data.harga_per_unit } : {}),
+        ...pelaku(),
         timestamp: serverTimestamp(),
       });
     }
@@ -197,6 +199,7 @@ export async function restockKain(
       ...(tanggalBeli ? { tanggal_beli: tanggalBeli } : {}),
       ...(supplier?.trim() ? { supplier: supplier.trim() } : {}),
       ...(hargaPerUnit != null && hargaPerUnit > 0 ? { harga_per_unit: hargaPerUnit } : {}),
+      ...pelaku(),
       timestamp: serverTimestamp(),
     });
 
@@ -271,6 +274,7 @@ export async function kembalikanStokKain(id: string, jumlah: number): Promise<vo
 
 // Kurangi stok secara manual (koreksi admin) + catat riwayat
 export async function kurangiStokManual(id: string, jumlah: number, catatan?: string): Promise<void> {
+  validasiJumlah(jumlah, 'Jumlah pengurangan');
   const ref = doc(db, COL, id);
   const riwayatRef = doc(collection(db, COL, id, 'riwayat'));
   await runTransaction(db, async (transaction) => {
@@ -293,8 +297,126 @@ export async function kurangiStokManual(id: string, jumlah: number, catatan?: st
       stok_sebelum: kain.stok_tersedia,
       stok_sesudah: stokBaru,
       ...(catatan?.trim() ? { catatan: catatan.trim() } : {}),
+      ...pelaku(),
       timestamp: serverTimestamp(),
     });
+  });
+}
+
+/** Hanya pembelian kain. Kain yang kembali dari batch dan catatan koreksi juga bertipe 'restock'. */
+export function bisaDikoreksi(r: RiwayatStokKain): boolean {
+  return (r.tipe === 'restock' || r.tipe === 'stok_awal')
+    && !r.batch_id
+    && r.jumlah_dikoreksi !== 0
+    && !r.catatan?.startsWith('Koreksi restock');
+}
+
+/** Peringatan salah ketik sebelum restock disimpan: nol berlebih, koma hilang, atau tercatat dua kali. */
+export function periksaRestock(
+  jumlah: number,
+  harga: number,
+  hargaTerakhir: number | undefined,
+  riwayat: RiwayatStokKain[],
+  sekarang = Date.now(),
+): string[] {
+  const angka = (n: number) => n.toLocaleString('id-ID');
+  const restock = riwayat.filter(bisaDikoreksi);
+  const jumlahAsli = (r: RiwayatStokKain) => r.jumlah_dikoreksi ?? r.jumlah;
+  const peringatan: string[] = [];
+  if (harga > 0 && hargaTerakhir && (harga >= hargaTerakhir * 2 || harga <= hargaTerakhir / 2)) {
+    peringatan.push(`Harga Rp${angka(harga)} jauh berbeda dari harga terakhir Rp${angka(hargaTerakhir)}.`);
+  }
+  const terbesar = Math.max(0, ...restock.map(jumlahAsli));
+  if (terbesar > 0 && jumlah > terbesar * 3) {
+    peringatan.push(`Jumlah ${angka(jumlah)} jauh di atas restock terbesar sebelumnya (${angka(terbesar)}).`);
+  }
+  const kembar = restock.find(
+    (r) => jumlahAsli(r) === jumlah && sekarang - (r.timestamp?.toMillis?.() ?? 0) < 24 * 60 * 60 * 1000,
+  );
+  if (kembar) peringatan.push(`Restock ${angka(jumlah)} untuk kain ini sudah dicatat dalam 24 jam terakhir.`);
+  return peringatan;
+}
+
+export function hitungKoreksiRestock(
+  stokTersedia: number,
+  jumlahLama: number,
+  jumlahBaru: number,
+  hargaBaru: number,
+): { selisih: number; stokBaru: number; nominal: number } {
+  if (!Number.isFinite(jumlahBaru) || jumlahBaru < 0) throw new Error('Jumlah restock tidak valid.');
+  if (!Number.isFinite(hargaBaru) || hargaBaru < 0) throw new Error('Harga beli tidak valid.');
+  const bulat = (n: number) => Math.round(n * 1000) / 1000;
+  const selisih = bulat(jumlahBaru - jumlahLama);
+  const stokBaru = bulat(stokTersedia + selisih);
+  if (stokBaru < 0) {
+    throw new Error(`Stok tidak cukup untuk dikoreksi. Tersedia ${stokTersedia}, perlu dikurangi ${-selisih}.`);
+  }
+  return { selisih, stokBaru, nominal: Math.round(jumlahBaru * hargaBaru) };
+}
+
+/** Betulkan restock yang salah input: stok, harga kain, dan transaksi kas ikut berubah. Jumlah 0 = batal. */
+export async function koreksiRestock(
+  kainId: string,
+  riwayat: RiwayatStokKain,
+  data: { jumlah: number; harga_per_unit: number },
+): Promise<void> {
+  const ref = doc(db, COL, kainId);
+  const riwayatRef = doc(db, COL, kainId, 'riwayat', riwayat.id!);
+  const cariTrx = (referensi: string) =>
+    getDocs(query(collection(db, COL_KEUANGAN), where('referensi', '==', referensi)));
+  let trxSnap = await cariTrx(`restock_kain:${kainId}:${riwayat.id}`);
+  // Android menulis tipe 'stok_awal', web menulis 'restock' dengan catatan 'Stok awal'.
+  const stokAwal = riwayat.tipe === 'stok_awal' || (riwayat.catatan === 'Stok awal' && riwayat.stok_sebelum === 0);
+  if (trxSnap.empty && stokAwal) trxSnap = await cariTrx(`stok_kain:${kainId}`);
+  if (trxSnap.size > 1) throw new Error('Ada lebih dari satu transaksi kas untuk restock ini. Periksa di halaman Keuangan.');
+  const trxRef = trxSnap.docs[0]?.ref;
+  if (trxRef) await pastikanPeriodeTerbuka(trxSnap.docs[0].data().tanggal);
+  if (trxRef && data.jumlah > 0 && !(data.harga_per_unit > 0)) throw new Error('Harga beli harus lebih dari 0.');
+  // Harga kain mengikuti restock berharga yang terbaru.
+  // shortcut: hanya melihat 50 riwayat terakhir, simpan id restock di dokumen kain kalau ini kurang.
+  const berharga = (await getRiwayatStokKain(kainId)).filter(
+    (r) => bisaDikoreksi(r) && (r.harga_per_unit ?? 0) > 0,
+  );
+  const terbaru = berharga[0]?.id === riwayat.id;
+  const hargaKain = data.jumlah > 0 ? data.harga_per_unit : (berharga[1]?.harga_per_unit ?? 0);
+
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    const riwayatSnap = await transaction.get(riwayatRef);
+    const trx = trxRef ? await transaction.get(trxRef) : null;
+    if (!snap.exists() || !riwayatSnap.exists()) throw new Error('Data restock tidak ditemukan.');
+    const kain = snap.data() as StokKain;
+    const lama = riwayatSnap.data() as RiwayatStokKain;
+    if (!bisaDikoreksi(lama)) throw new Error('Hanya restock yang bisa dikoreksi.');
+    const jumlahLama = lama.jumlah_dikoreksi ?? lama.jumlah;
+    const { selisih, stokBaru, nominal } = hitungKoreksiRestock(
+      kain.stok_tersedia, jumlahLama, data.jumlah, data.harga_per_unit,
+    );
+
+    transaction.update(ref, {
+      stok_tersedia: stokBaru,
+      ...(terbaru && hargaKain > 0 ? { harga_per_unit: hargaKain } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.update(riwayatRef, {
+      jumlah_dikoreksi: data.jumlah,
+      ...(data.harga_per_unit > 0 ? { harga_per_unit: data.harga_per_unit } : {}),
+    });
+    if (selisih !== 0) {
+      transaction.set(doc(collection(db, COL, kainId, 'riwayat')), {
+        tipe: selisih > 0 ? 'restock' : 'kurangi_manual',
+        jumlah: Math.abs(selisih),
+        stok_sebelum: kain.stok_tersedia,
+        stok_sesudah: stokBaru,
+        catatan: `Koreksi restock: ${jumlahLama.toLocaleString('id-ID')} menjadi ${data.jumlah.toLocaleString('id-ID')} ${kain.satuan}`,
+        ...pelaku(),
+        timestamp: serverTimestamp(),
+      });
+    }
+    if (trxRef && trx?.exists()) {
+      if (nominal > 0) transaction.update(trxRef, { nominal, updatedAt: serverTimestamp() });
+      else transaction.delete(trxRef);
+    }
   });
 }
 
@@ -324,7 +446,19 @@ export async function getRiwayatStokKainPage(
 
 // Hapus jenis kain dari inventaris
 export async function deleteStokKain(id: string): Promise<void> {
-  await deleteDoc(doc(db, COL, id));
+  const ref = doc(db, COL, id);
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) return;
+    const kain = snap.data() as StokKain;
+    // Menghapus kartu tidak mengembalikan kas pembeliannya.
+    if (kain.stok_tersedia > 0) {
+      throw new Error(
+        `Stok masih ${kain.stok_tersedia.toLocaleString('id-ID')} ${kain.satuan}. Salah input: batalkan lewat Riwayat > Koreksi. Barang hilang atau rusak: pakai Kurangi.`,
+      );
+    }
+    transaction.delete(ref);
+  });
 }
 
 // Real-time listener untuk dashboard

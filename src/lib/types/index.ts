@@ -71,7 +71,8 @@ export type MasterKainInput = Pick<MasterKain, 'nama_kain'>;
 
 // ─── RIWAYAT STOK KAIN ──────────────────────────────────────────
 
-export type TipeRiwayatKain = 'restock' | 'kurangi_manual' | 'pemakaian_produksi';
+/** 'stok_awal' hanya ditulis Android; web memakai 'restock' dengan catatan 'Stok awal'. */
+export type TipeRiwayatKain = 'restock' | 'stok_awal' | 'kurangi_manual' | 'pemakaian_produksi';
 
 export interface RiwayatStokKain {
   id?: string;
@@ -90,6 +91,9 @@ export interface RiwayatStokKain {
   tanggal_beli?: string;
   supplier?: string;
   harga_per_unit?: number;
+  /** Jumlah restock yang benar setelah dikoreksi. 0 = restock dibatalkan. */
+  jumlah_dikoreksi?: number;
+  dicatat_oleh_uid?: string;
   timestamp?: Timestamp;
 }
 

@@ -109,7 +109,7 @@
     const result = await prosesPendingBarangKeluar(detailTarget.id, itemIndex, {
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
-    });
+    }, detailTarget.items?.[itemIndex]);
     invalidateStokKeluar();
     invalidateStokProduksi();
     invalidateStokKeluar();
@@ -128,7 +128,7 @@
     const result = await returBarangKeluarItem(detailTarget.id, itemIndex, detail, {
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
-    });
+    }, detailTarget.items?.[itemIndex]);
     invalidateStokKeluar();
     invalidateStokProduksi();
     stokHijabCache.invalidate();
@@ -145,7 +145,7 @@
     const result = await batalItemBarangKeluar(detailTarget.id, itemIndex, {
       uid: $currentUser.uid,
       nama: $currentUser.name || $currentUser.email || $currentUser.uid,
-    });
+    }, detailTarget.items?.[itemIndex]);
     invalidateStokKeluar();
     invalidateStokProduksi();
     invalidateStokKeluar();

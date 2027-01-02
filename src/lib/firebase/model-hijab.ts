@@ -12,7 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './config';
-import { liveDocs } from './live';
+import { liveDocs, segarkan } from './live';
 import { getCursorPage, type CursorPage, type FirestoreCursor } from './pagination';
 import type { ModelHijab, ModelHijabInput } from '$lib/types';
 
@@ -72,9 +72,24 @@ export async function getModelHijabById(id: string): Promise<ModelHijab | null> 
   return snap.exists() ? normalizeModel({ id: snap.id, ...snap.data() } as ModelHijab) : null;
 }
 
+// Dua model bernama sama memecah stok, penjualan, dan gaji ke dua tempat.
+async function pastikanNamaUnik(nama: string, kecualiId?: string): Promise<void> {
+  const kunci = (teks: string) => teks.trim().toLowerCase();
+  segarkan(); // cek sebelum simpan harus data server terbaru
+  const semua = await getModelHijabList(false);
+  // Data lama yang sudah dobel tetap boleh diedit selama namanya tidak diganti.
+  const lama = semua.find((m) => m.id === kecualiId);
+  if (lama && kunci(lama.nama_hijab) === kunci(nama)) return;
+  const kembar = semua.find((m) => m.id !== kecualiId && kunci(m.nama_hijab) === kunci(nama));
+  if (kembar) {
+    throw new Error(`Model hijab "${kembar.nama_hijab}" sudah ada${kembar.aktif ? '' : ' (nonaktif), aktifkan kembali model itu'}.`);
+  }
+}
+
 export async function addModelHijab(data: ModelHijabInput): Promise<string> {
   const name = data.nama_hijab.trim();
   if (!name) throw new Error('Nama hijab wajib diisi');
+  await pastikanNamaUnik(name);
   const ref = await addDoc(collection(db, COL), {
     nama_hijab: name,
     warna_tersedia: data.warna_tersedia ?? [],
@@ -97,6 +112,7 @@ export async function addModelHijab(data: ModelHijabInput): Promise<string> {
 }
 
 export async function updateModelHijab(id: string, data: Partial<ModelHijabInput>): Promise<void> {
+  if (data.nama_hijab !== undefined) await pastikanNamaUnik(data.nama_hijab, id);
   const payload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };

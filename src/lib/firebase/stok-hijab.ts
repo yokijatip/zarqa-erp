@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDocs,
   getDoc,
@@ -10,8 +9,10 @@ import {
   updateDoc,
   query,
   orderBy,
+  where,
 } from 'firebase/firestore';
 import { db } from './config';
+import { pelaku } from './stok-util';
 import { liveDocs } from './live';
 import { getCursorPage, type CursorPage, type FirestoreCursor } from './pagination';
 import type { RiwayatStokHijab, StokHijab, StokHijabInput } from '$lib/types';
@@ -65,11 +66,22 @@ export async function getStokHijabPage(
   );
 }
 
+async function pastikanHijabUnik(modelHijabId: string, namaWarna: string | undefined, kecualiId?: string): Promise<void> {
+  const snap = await getDocs(query(collection(db, COL), where('model_hijab_id', '==', modelHijabId)));
+  const kunci = (nama?: string | null) => (nama ?? '').trim().toLowerCase();
+  const kembar = snap.docs.find((d) => d.id !== kecualiId && kunci(d.data().nama_warna) === kunci(namaWarna));
+  if (kembar) {
+    const label = [kembar.data().nama_hijab, kembar.data().nama_warna].filter(Boolean).join(' - ');
+    throw new Error(`Stok hijab "${label}" sudah ada. Tambah stoknya lewat tombol Restock.`);
+  }
+}
+
 export async function addStokHijab(
   data: StokHijabInput,
   options?: { pembelianKeuangan?: PembelianHijabKeuangan },
 ): Promise<string> {
   const jumlah = Math.max(0, Math.floor(Number(data.stok_tersedia) || 0));
+  if (data.model_hijab_id) await pastikanHijabUnik(data.model_hijab_id, data.nama_warna);
   const ref = doc(collection(db, COL));
   const modelRef = data.model_hijab_id ? doc(db, 'model_hijab', data.model_hijab_id) : null;
   const riwayatRef = jumlah > 0 ? doc(collection(db, COL, ref.id, 'riwayat')) : null;
@@ -111,6 +123,7 @@ export async function addStokHijab(
         stok_sebelum: 0,
         stok_sesudah: jumlah,
         catatan: data.catatan?.trim() || 'Stok awal hijab',
+        ...pelaku(),
         timestamp: serverTimestamp(),
       });
     }
@@ -180,6 +193,7 @@ export async function restockHijab(
       ...(options?.tanggal_beli ? { tanggal_beli: options.tanggal_beli } : {}),
       ...(options?.supplier?.trim() ? { supplier: options.supplier.trim() } : {}),
       ...(harga > 0 ? { harga_per_unit: harga } : {}),
+      ...pelaku(),
       timestamp: serverTimestamp(),
     });
 
@@ -201,6 +215,12 @@ export async function updateStokHijab(
   data: Pick<StokHijabInput, 'model_hijab_id' | 'nama_hijab' | 'warna_id' | 'nama_warna' | 'kode_hex_warna' | 'stok_minimum' | 'catatan'>,
 ): Promise<void> {
   const ref = doc(db, COL, id);
+  const lama = (await getDoc(ref)).data() as StokHijab | undefined;
+  if (!lama) throw new Error('Stok hijab tidak ditemukan');
+  // Data lama yang sudah dobel tetap boleh diedit catatannya.
+  if (data.model_hijab_id && (lama.model_hijab_id !== data.model_hijab_id || (lama.nama_warna ?? '') !== (data.nama_warna ?? ''))) {
+    await pastikanHijabUnik(data.model_hijab_id, data.nama_warna, id);
+  }
   const modelSnap = data.model_hijab_id ? await getDoc(doc(db, 'model_hijab', data.model_hijab_id)) : null;
   if (data.model_hijab_id && !modelSnap?.exists()) throw new Error('Model hijab tidak ditemukan');
   const modelData = modelSnap?.data() as { nama_hijab?: string; harga_produksi?: number } | undefined;
@@ -246,6 +266,7 @@ export async function kurangiStokHijabManual(
       stok_sebelum: current.stok_tersedia,
       stok_sesudah: stokBaru,
       ...(catatan?.trim() ? { catatan: catatan.trim() } : {}),
+      ...pelaku(),
       timestamp: serverTimestamp(),
     });
   });
@@ -265,5 +286,12 @@ export async function getRiwayatStokHijabPage(
 }
 
 export async function deleteStokHijab(id: string): Promise<void> {
-  await deleteDoc(doc(db, COL, id));
+  const ref = doc(db, COL, id);
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) return;
+    const stok = (snap.data() as StokHijab).stok_tersedia;
+    if (stok > 0) throw new Error(`Stok masih ${stok} pcs. Kosongkan dulu lewat tombol Kurangi supaya tercatat di riwayat.`);
+    transaction.delete(ref);
+  });
 }
