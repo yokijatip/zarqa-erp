@@ -7,9 +7,9 @@
 //
 // Breakdown model per karyawan dikelompokkan per model dengan detail warna, ukuran, dan tanggal
 
-import { collectionGroup, getDocs, getDoc, doc, collection, addDoc, serverTimestamp, query, where, orderBy, Timestamp } from 'firebase/firestore';
+import { collectionGroup, getDocs, getDoc, doc, collection, runTransaction, serverTimestamp, query, where, orderBy, Timestamp } from 'firebase/firestore';
 import { tanggalLokal } from '$lib/utils';
-import { tercakupPembayaran } from '$lib/gaji-tercakup';
+import { bagiPcs, bukanPekerjaan, sisaBelumDibayar, tercakupPembayaran } from '$lib/gaji-tercakup';
 import { pastikanPeriodeTerbuka } from './keuangan';
 import { db } from './config';
 import { liveDocs } from './live';
@@ -79,26 +79,6 @@ function dedupeSteamFinalizationEvents(events: RiwayatEvent[]): RiwayatEvent[] {
     if (event.sumber === 'reject_diperbaiki') return true;
     if (event.statusKe !== 'COMPLETED' || event.divisi !== 'Steam') return true;
     return !steamDoneKeys.has(steamPayrollKey(event));
-  });
-}
-
-// Batch sekarang langsung selesai setelah Jahit (tanpa Steam). Pada setor
-// parsial, batch anak mencatat dua riwayat: "JAHIT_DONE" lalu "COMPLETED"
-// (dari JAHIT_DONE) dengan pcs yang sama. Keduanya terbaca sebagai pekerjaan
-// Jahit sehingga gaji dobel. Jika satu batch sudah punya event JAHIT_DONE,
-// event COMPLETED dari JAHIT_DONE dianggap duplikat dan dibuang.
-function dedupeJahitFinalizationEvents(events: RiwayatEvent[]): RiwayatEvent[] {
-  const jahitDoneBatches = new Set(
-    events
-      .filter((event) => event.statusKe === 'JAHIT_DONE' && event.divisi === 'Jahit' && event.pcsBerhasil > 0)
-      .map((event) => event.batchId)
-  );
-
-  return events.filter((event) => {
-    if (event.sumber === 'reject_diperbaiki') return true;
-    if (event.statusKe !== 'COMPLETED' || event.divisi !== 'Jahit') return true;
-    if (event.statusDari !== 'JAHIT_DONE') return true;
-    return !jahitDoneBatches.has(event.batchId);
   });
 }
 
@@ -180,9 +160,10 @@ async function getRiwayatEvents(range: { start: Date; end: Date } | null): Promi
 
   snap.docs.forEach((d) => {
     const data = d.data() as RiwayatProses;
+    if (bukanPekerjaan(data)) return;
     const statusKe = data.status_ke as StatusBatch;
     const divisi = statusKe === 'COMPLETED'
-      ? data.status_dari === 'JAHIT_DONE' || data.status_dari === 'JAHIT_IN_PROGRESS'
+      ? data.status_dari === 'JAHIT_IN_PROGRESS'
         ? 'Jahit'
         : data.status_dari === 'STEAM_DONE' || data.status_dari === 'STEAM_IN_PROGRESS'
           ? 'Steam'
@@ -225,7 +206,7 @@ async function getRiwayatEvents(range: { start: Date; end: Date } | null): Promi
   });
 
   events.push(...await getRejectRepairEvents(range));
-  const payrollEvents = dedupeJahitFinalizationEvents(dedupeSteamFinalizationEvents(events));
+  const payrollEvents = dedupeSteamFinalizationEvents(events);
   if (!range) return payrollEvents;
   return payrollEvents.filter((event) => {
     if (!event.timestamp) return false;
@@ -433,17 +414,8 @@ export async function getPenggajianPeriode(
           jumlah_pcs: du.jumlah_pcs,
         }));
       } else if (batchTotal > 0) {
-        // Bagi proporsional jika pcsBerhasil beda dengan total_pcs batch
-        const ratio = ev.pcsBerhasil / batchTotal;
-        rincianUkuran = batch.detail_ukuran.map((du) => ({
-          ukuran: du.ukuran,
-          jumlah_pcs: Math.max(1, Math.round((du.jumlah_pcs ?? 0) * ratio)),
-        }));
-      } else {
-        rincianUkuran = batch.detail_ukuran.map((du) => ({
-          ukuran: du.ukuran,
-          jumlah_pcs: du.jumlah_pcs,
-        }));
+        // Upah dihitung dari rincian, jadi jumlahnya harus persis pcsBerhasil.
+        rincianUkuran = bagiPcs(batch.detail_ukuran, ev.pcsBerhasil);
       }
     }
 
@@ -614,6 +586,8 @@ export interface PembayaranGajiRecord {
     subtotal: number;
   }>;
   created_at?: any;
+  /** Waktu pekerjaan terakhir di slip; lihat `tercakupPembayaran`. */
+  dihitung_sampai?: string;
   created_by_uid?: string;
   created_by_nama?: string;
 }
@@ -641,11 +615,14 @@ export async function simpanPembayaranGaji(
   const bulan = (iso: string) => tanggalLokal(new Date(iso)).slice(0, 7);
   const duplikat = sudahAda.docs.some((item) => {
     const lama = item.data() as PembayaranGajiRecord;
-    if (lama.divisi !== data.divisi) return false;
     // Upah per pcs: yang dilarang adalah membayar pekerjaan yang sama dua kali.
-    if (options?.waktuKerja) return options.waktuKerja.some((w) => tercakupPembayaran(w, lama));
-    if (options?.satuPerBulan) return bulan(lama.periode_start) === bulan(data.periode_start);
-    return lama.periode_start === data.periode_start && lama.periode_end === data.periode_end;
+    if (options?.waktuKerja) {
+      return lama.divisi === data.divisi && options.waktuKerja.some((w) => tercakupPembayaran(w, lama));
+    }
+    // Divisi karyawan reguler adalah teks bebas, jadi pembandingnya slip tanpa rincian model.
+    if (lama.detail_per_model?.length) return false;
+    if (options?.satuPerBulan && bulan(lama.periode_start) === bulan(data.periode_start)) return true;
+    return lama.periode_start <= data.periode_end && data.periode_start <= lama.periode_end;
   });
   if (duplikat) {
     if (options?.waktuKerja) throw new Error(`Sebagian pekerjaan ${data.karyawan_nama} sudah dibayar. Muat ulang halaman lalu coba lagi.`);
@@ -656,11 +633,36 @@ export async function simpanPembayaranGaji(
         : `Gaji ${data.karyawan_nama} untuk periode ${tgl(data.periode_start)} s/d ${tgl(data.periode_end)} sudah pernah dicatat.`,
     );
   }
-  const docRef = await addDoc(colRef, {
-    ...data,
-    created_at: serverTimestamp(),
+  const akhirKerja = options?.waktuKerja?.length
+    ? new Date(options.waktuKerja.reduce((a, b) => Math.max(a, b))).toISOString()
+    : undefined;
+  // ID tetap per orang dan pekerjaan: klik dua kali atau dua admin bersamaan tidak membuat dua slip.
+  const kunci = akhirKerja
+    ? `${data.divisi}__${akhirKerja}`
+    : `reguler__${options?.satuPerBulan ? bulan(data.periode_start) : `${data.periode_start}__${data.periode_end}`}`;
+  const docRef = doc(colRef, `${data.karyawan_uid}__${kunci}`.replaceAll('/', '-'));
+  await runTransaction(db, async (transaction) => {
+    if ((await transaction.get(docRef)).exists()) {
+      throw new Error(`Gaji ${data.karyawan_nama} ini baru saja dicatat. Muat ulang halaman untuk melihat slipnya.`);
+    }
+    transaction.set(docRef, {
+      ...data,
+      ...(akhirKerja ? { dihitung_sampai: akhirKerja } : {}),
+      created_at: serverTimestamp(),
+    });
   });
   return docRef.id;
+}
+
+/** Pekerjaan sebelum `sebelum` yang belum masuk slip mana pun, supaya tidak ada upah yang terlewat. */
+export async function getUpahTertinggal(sebelum: Date, hari = 30): Promise<PenggajianData[]> {
+  const awal = new Date(sebelum);
+  awal.setDate(awal.getDate() - hari);
+  const [rows, pembayaran] = await Promise.all([
+    getPenggajianPeriode({ start: awal, end: new Date(sebelum.getTime() - 1) }),
+    getPembayaranGajiPeriode(null),
+  ]);
+  return rows.map((row) => sisaBelumDibayar(row, pembayaran)).filter((row) => row.total_pcs > 0);
 }
 
 /**

@@ -205,7 +205,7 @@
       label: "Laporan",
       description: "Log aktivitas yang tampil di halaman laporan akun.",
       targets: [
-        // riwayat_proses sengaja tidak ada di sini: upah dihitung darinya.
+        // riwayat_proses dan riwayat_resolusi sengaja tidak ada di sini: upah dihitung darinya.
         {
           id: "laporan_riwayat_barang_jadi",
           collection: "riwayat_barang_jadi",
@@ -219,13 +219,6 @@
           description: "Log pembelian, restock, pemakaian, dan penyesuaian stok kain atau hijab.",
           collectionGroup: true,
           warning: "Hanya log aktivitas yang dihapus; saldo stok kain tetap aman.",
-        },
-        {
-          collection: "riwayat_resolusi",
-          label: "Aktivitas Resolusi Reject",
-          description: "Log penanganan reject produksi.",
-          collectionGroup: true,
-          warning: "Hanya log aktivitas yang dihapus; data reject tetap aman.",
         },
       ],
     },

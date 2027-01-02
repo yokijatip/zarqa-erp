@@ -2,6 +2,7 @@
 import { collectionGroup, getDocs, orderBy, query, Timestamp, where } from 'firebase/firestore';
 import { db } from './config';
 import { getPekerjaanSteamPeriode } from './pekerjaan-steam';
+import { bukanPekerjaan } from '$lib/gaji-tercakup';
 import type { RiwayatProses, StatusBatch } from '$lib/types';
 
 export interface PerformaKaryawan {
@@ -58,33 +59,15 @@ export async function getPerformaPerDivisi(options?: { dari?: string; sampai?: s
     return existing;
   }
 
-  // Batch yang sudah punya event JAHIT_DONE: event COMPLETED dari JAHIT_DONE
-  // adalah pencatatan ganda untuk pcs yang sama, jadi tidak dihitung lagi.
-  const batchDenganJahitDone = new Set<string>();
   snap.docs.forEach((doc) => {
     const d = doc.data() as RiwayatProses;
-    if (d.status_ke === 'JAHIT_DONE' && (d.pcs_berhasil ?? 0) > 0) {
-      const batchId = doc.ref.parent.parent?.id;
-      if (batchId) batchDenganJahitDone.add(batchId);
-    }
-  });
-
-  snap.docs.forEach((doc) => {
-    const d = doc.data() as RiwayatProses;
-    if (
-      d.status_ke === 'COMPLETED' &&
-      d.status_dari === 'JAHIT_DONE' &&
-      batchDenganJahitDone.has(doc.ref.parent.parent?.id ?? '')
-    ) {
-      return;
-    }
+    if (bukanPekerjaan(d)) return;
     if (dari || sampai) {
       const timestamp = d.timestamp?.toDate ? d.timestamp.toDate() : d.timestamp ? new Date(d.timestamp as any) : null;
       if (!timestamp || (dari && timestamp < dari) || (sampai && timestamp > sampai)) return;
     }
 
-    const divisi = d.status_ke === 'COMPLETED' &&
-      (d.status_dari === 'JAHIT_DONE' || d.status_dari === 'JAHIT_IN_PROGRESS')
+    const divisi = d.status_ke === 'COMPLETED' && d.status_dari === 'JAHIT_IN_PROGRESS'
       ? 'Jahit'
       : STATUS_DIVISI[d.status_ke as StatusBatch];
     if (!divisi) return;

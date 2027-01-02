@@ -4,6 +4,7 @@
   import { tanggalLokal } from "$lib/utils";
   import {
     getPenggajianPeriode,
+    getUpahTertinggal,
     hitungGajiKaryawan,
     simpanPembayaranGaji,
     getPembayaranGajiPeriode,
@@ -40,6 +41,8 @@
   let karyawanList = $state<UserProfile[]>([]);
   let modelBajuList = $state<ModelBaju[]>([]);
   let pembayaranList = $state<Awaited<ReturnType<typeof getPembayaranGajiPeriode>>>([]);
+  let tertinggal = $state<Awaited<ReturnType<typeof getUpahTertinggal>>>([]);
+  let muatanKe = 0;
   let loading = $state(true);
   let errorMsg = $state<string | null>(null);
   let exportingPdf = $state(false);
@@ -168,9 +171,35 @@
     return dateStr;
   }
 
+  async function cekTertinggal(ke: number) {
+    tertinggal = [];
+    if (!dateRange) return;
+    try {
+      const rows = await getUpahTertinggal(dateRange.start);
+      if (ke === muatanKe) tertinggal = rows;
+    } catch (e) {
+      console.error(e);
+      if (ke === muatanKe) errorMsg = "Gagal memeriksa upah lama yang belum dibayar. Klik Refresh.";
+    }
+  }
+
+  function rentangKerja(row: (typeof data)[0]): { start: Date; end: Date } {
+    const waktu = row.breakdown.flatMap((b) => b.waktu ?? []);
+    const start = new Date(waktu.reduce((a, b) => Math.min(a, b)));
+    const end = new Date(waktu.reduce((a, b) => Math.max(a, b)));
+    start.setHours(0, 0, 0, 0);
+    end.setHours(23, 59, 59, 999);
+    return { start, end };
+  }
+
+  const tglPendek = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+
   async function load() {
+    // Ganti periode cepat-cepat: hasil muatan lama tidak boleh menimpa yang baru.
+    const ke = ++muatanKe;
     loading = true;
     errorMsg = null;
+    cekTertinggal(ke);
     try {
       const [penggajian, karyawan, pembayaran, models, hijabList] = await Promise.all([
         getPenggajianPeriode(dateRange),
@@ -179,7 +208,7 @@
         getModelBajuList(),
         getModelHijabList(false),
       ]);
-      data = penggajian;
+      if (ke !== muatanKe) return;
       karyawanList = karyawan;
       pembayaranList = pembayaran;
       modelBajuList = models;
@@ -204,9 +233,9 @@
       printedSet = paidSet;
     } catch (e) {
       console.error(e);
-      errorMsg = "Gagal memuat data penggajian.";
+      if (ke === muatanKe) errorMsg = "Gagal memuat data penggajian.";
     } finally {
-      loading = false;
+      if (ke === muatanKe) loading = false;
     }
   }
 
@@ -673,6 +702,22 @@
   <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMsg}</div>
 {/if}
 
+{#if payrollMode === "produksi" && tertinggal.length > 0}
+  <section class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+    <h2 class="text-sm font-semibold text-amber-900">Ada pekerjaan lama yang belum masuk slip</h2>
+    <p class="mt-0.5 text-sm text-amber-800">Dikerjakan dalam 30 hari sebelum periode ini, tetapi belum dibayar lewat halaman ini.</p>
+    <ul class="mt-3 divide-y divide-amber-200">
+      {#each tertinggal as row (row.uid + row.divisi)}
+        {@const rentang = rentangKerja(row)}
+        <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm text-amber-900">
+          <span><span class="font-semibold">{row.nama}</span> · {row.divisi} · {row.total_pcs.toLocaleString("id-ID")} pcs · {[...new Set([tglPendek(rentang.start), tglPendek(rentang.end)])].join(" – ")}</span>
+          <Button variant="outline" size="sm" onclick={() => { dateRange = rentang; selectedUid = "all"; }}>Buka periodenya</Button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
 <div class="mb-5 flex flex-wrap gap-2 rounded-xl border border-gray-100 bg-white p-2 shadow-sm sm:w-fit">
   <Button
     variant={payrollMode === "produksi" ? "default" : "ghost"}
@@ -1060,7 +1105,7 @@
               <span class="text-lg font-semibold text-gray-800">Total Gaji</span>
               <span class="text-2xl font-bold text-green-700">{rupiah(calculatedSalary.total_gaji)}</span>
             </div>
-            {#if tarifInputs.some((t) => !Number(t.tarif))}
+            {#if tarifInputs.some((t) => !(Number(t.tarif) > 0))}
               <p class="text-xs text-amber-600 mt-1">Isi tarif semua model. Pcs tanpa tarif akan tercatat lunas Rp0.</p>
             {/if}
           </div>
@@ -1070,7 +1115,7 @@
 
     <Dialog.Footer class="gap-2">
       <Button variant="outline" onclick={() => (cetakDialogOpen = false)}>Batal</Button>
-      <Button onclick={exportPdf} disabled={exportingPdf || !calculatedSalary || tarifInputs.some((t) => !Number(t.tarif))}>
+      <Button onclick={exportPdf} disabled={exportingPdf || !calculatedSalary || tarifInputs.some((t) => !(Number(t.tarif) > 0))}>
         <DownloadIcon class="h-4 w-4" />
         {exportingPdf ? "Membuat PDF..." : "Cetak & Bayar"}
       </Button>
