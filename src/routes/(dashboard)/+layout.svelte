@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import AppSidebar from '$lib/components/app-sidebar.svelte';
+  import NotifikasiLonceng from '$lib/components/notifikasi-lonceng.svelte';
   import { Separator } from '$lib/components/ui/separator/index.js';
   import * as Sidebar from '$lib/components/ui/sidebar/index.js';
   import * as Breadcrumb from '$lib/components/ui/breadcrumb/index.js';
@@ -157,6 +158,7 @@
           {/each}
         </Breadcrumb.List>
       </Breadcrumb.Root>
+      <NotifikasiLonceng boleh={(href) => canAccess(href, $userRole)} />
     </header>
 
     <main class="flex min-w-0 flex-1 flex-col gap-4 overflow-x-hidden p-6">

@@ -1,4 +1,9 @@
 import { browser } from '$app/environment';
+import { writable } from 'svelte/store';
+import ikon from '$lib/assets/favicon.svg';
+
+/** Naik setiap pengaturan disimpan, supaya lonceng memakai pilihan terbaru tanpa muat ulang. */
+export const versiPengaturanNotifikasi = writable(0);
 
 export type NotificationId =
   | 'batch_selesai'
@@ -27,7 +32,7 @@ export const NOTIFICATION_DEFINITIONS: Array<{
   {
     id: 'stok_menipis',
     label: 'Stok kain menipis',
-    description: 'Beri tahu saat stok kain berada di bawah ambang batas.',
+    description: 'Beri tahu saat stok kain turun di bawah 100 (batas Kritis di Stok Kain).',
   },
   {
     id: 'batch_pending',
@@ -37,7 +42,7 @@ export const NOTIFICATION_DEFINITIONS: Array<{
   {
     id: 'laporan_harian',
     label: 'Ringkasan harian',
-    description: 'Siapkan ringkasan aktivitas produksi setiap hari pukul 18.00.',
+    description: 'Ringkasan produksi setiap hari pukul 18.00, kalau aplikasi sedang terbuka.',
   },
   {
     id: 'barang_keluar',
@@ -87,6 +92,7 @@ export function loadNotificationSettings(uid?: string): NotificationSettings {
 export function saveNotificationSettings(settings: NotificationSettings, uid?: string): void {
   if (!browser) return;
   localStorage.setItem(getStorageKey(uid), JSON.stringify(settings));
+  versiPengaturanNotifikasi.update((n) => n + 1);
 }
 
 export function resetNotificationSettings(uid?: string): NotificationSettings {
@@ -105,10 +111,16 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
   return Notification.requestPermission();
 }
 
-export function sendBrowserNotification(title: string, body: string): boolean {
+/** `tag` sama = satu pemberitahuan saja walau aplikasi terbuka di beberapa tab. */
+export function sendBrowserNotification(title: string, body: string, tag?: string): boolean {
   if (!browser || !('Notification' in window) || Notification.permission !== 'granted') return false;
-  new Notification(title, { body, icon: '/favicon.svg' });
-  return true;
+  try {
+    new Notification(title, { body, icon: ikon, tag });
+    return true;
+  } catch {
+    // Chrome di Android melarang `new Notification()`.
+    return false;
+  }
 }
 
 export function isNotificationEnabled(

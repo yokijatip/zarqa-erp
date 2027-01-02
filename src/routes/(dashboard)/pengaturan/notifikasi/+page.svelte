@@ -183,7 +183,7 @@
       <label class="flex items-center justify-between gap-4 rounded-lg border border-gray-100 bg-gray-50 px-3 py-3">
         <div>
           <p class="text-sm font-medium text-gray-800">Dalam aplikasi</p>
-          <p class="mt-0.5 text-xs text-gray-500">Pemberitahuan di area aplikasi saat modul terkait tersedia.</p>
+          <p class="mt-0.5 text-xs text-gray-500">Muncul di ikon lonceng kanan atas.</p>
         </div>
         <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" bind:checked={settings.inApp} />
       </label>
@@ -191,7 +191,7 @@
       <label class="flex items-center justify-between gap-4 rounded-lg border border-gray-100 bg-gray-50 px-3 py-3">
         <div>
           <p class="text-sm font-medium text-gray-800">Browser</p>
-          <p class="mt-0.5 text-xs text-gray-500">Tampilkan notifikasi meski tab tidak sedang aktif.</p>
+          <p class="mt-0.5 text-xs text-gray-500">Tetap muncul saat membuka tab lain, selama Zarqa ERP masih terbuka.</p>
         </div>
         <input
           type="checkbox"

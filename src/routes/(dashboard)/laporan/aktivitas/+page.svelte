@@ -2,14 +2,21 @@
   import {
     collection,
     collectionGroup,
+    documentId,
     getDocs,
+    limit,
+    orderBy,
     query,
+    Timestamp,
+    where,
     writeBatch,
     type DocumentData,
     type Query,
     type QueryDocumentSnapshot,
   } from "firebase/firestore";
+  import { untrack } from "svelte";
   import { db } from "$lib/firebase/config";
+  import { liveDocs, segarkan } from "$lib/firebase/live";
   import { getPeriodRange, type DateRange } from "$lib/period";
   import PeriodSelector from "$lib/components/period-selector.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -26,6 +33,7 @@
 
   type ActivityCategory =
     | "produksi"
+    | "steam"
     | "stok_jadi"
     | "stok_kain"
     | "stok_hijab"
@@ -45,11 +53,14 @@
     action: string;
     detail: string;
     reference: string;
+    /** Untuk catatan lama yang tidak menyimpan pelaku: pakai pembuat order batch ini. */
+    batchId?: string;
   };
 
   const CATEGORY_OPTIONS: Array<{ value: "semua" | ActivityCategory; label: string }> = [
     { value: "semua", label: "Semua Kategori" },
     { value: "produksi", label: "Produksi" },
+    { value: "steam", label: "Steam" },
     { value: "stok_jadi", label: "Stok Barang Jadi" },
     { value: "stok_kain", label: "Stok Kain" },
     { value: "stok_hijab", label: "Stok Hijab" },
@@ -74,6 +85,10 @@
   let flushConfirm = $state(false);
   let activityPage = $state(1);
   const ACTIVITY_PAGE_SIZE = 50;
+  // Batas per sumber, supaya periode panjang tidak menghabiskan kuota baca harian.
+  const BATAS_PER_SUMBER = 1000;
+  let terpotong = $state(false);
+  let muatanKe = 0;
 
   function toDate(value: any): Date | null {
     if (!value) return null;
@@ -172,12 +187,23 @@
     return `${source}:${snap.ref.path}`;
   }
 
-  function dateQuery(base: Query<DocumentData>, _field: string): Query<DocumentData> {
-    // Collection-group queries need a composite index for where + orderBy, so
-    // filter/sort after normalizing rows. A limit without orderBy would return
-    // an arbitrary subset and hide the newest activity.
-    // shortcut: reads every log, add indexed date queries when this gets slow.
-    return query(base);
+  /** Hanya periode yang dipilih, terbaru dulu. Membaca semua riwayat = ±20.000 dokumen sekali buka. */
+  function dateQuery(base: Query<DocumentData>, field: string): Query<DocumentData> {
+    const rentang = dateRange
+      ? [where(field, ">=", Timestamp.fromDate(dateRange.start)), where(field, "<=", Timestamp.fromDate(dateRange.end))]
+      : [];
+    return query(base, ...rentang, orderBy(field, "desc"), limit(BATAS_PER_SUMBER));
+  }
+
+  async function bacaSumber(base: Query<DocumentData>, field: string) {
+    try {
+      return await getDocs(dateQuery(base, field));
+    } catch (e: any) {
+      // shortcut: project tanpa indeks collectionGroup (firestore.indexes.json) membaca semua lalu
+      // disaring di browser; pasang indeksnya kalau datanya sudah ribuan.
+      if (e?.code !== "failed-precondition") throw e;
+      return getDocs(base);
+    }
   }
 
   function makeUserName(data: any, uidKeys: string[], nameKeys: string[]): { uid: string; name: string } {
@@ -211,6 +237,23 @@
         : statusLabel(data.status_ke),
       detail: detail || "Perubahan proses produksi",
       reference: snap.ref.parent.parent?.id ? `Batch ${snap.ref.parent.parent.id}` : snap.id,
+    };
+  }
+
+  function normalizePekerjaanSteam(snap: QueryDocumentSnapshot<DocumentData>): ActivityRow {
+    const data = snap.data();
+    const tanggal = toDate(data.timestamp);
+    return {
+      id: rowId("pekerjaan_steam", snap),
+      source: "pekerjaan_steam",
+      timeMs: tanggal?.getTime() ?? 0,
+      tanggal,
+      userUid: String(data.uid ?? "-"),
+      userName: String(data.nama ?? data.uid ?? "-"),
+      category: "steam",
+      action: "Catat pekerjaan steam",
+      detail: `${data.nama_model ?? "-"}${data.nama_warna ? ` - ${data.nama_warna}` : ""} ${data.ukuran ? canonicalUkuran(String(data.ukuran)) : ""}: ${data.pcs ?? 0} pcs${data.catatan ? ` - ${data.catatan}` : ""}`,
+      reference: snap.id,
     };
   }
 
@@ -249,6 +292,7 @@
       category: hijab ? "stok_hijab" : "stok_kain",
       action: stockActionLabel(data.tipe),
       detail: `${data.nama_kain ?? data.nama_model ?? (hijab ? "Hijab" : "Kain")}${data.nama_warna ? ` - ${data.nama_warna}` : ""}: ${data.jumlah ?? 0} ${data.satuan ?? (hijab ? "pcs" : "yard")} (${data.stok_sebelum ?? 0} → ${data.stok_sesudah ?? 0})${data.supplier ? ` - supplier ${data.supplier}` : ""}${data.catatan ? ` - ${data.catatan}` : ""}`,
+      batchId: user.uid === "-" ? data.batch_id : undefined,
       reference: snap.ref.parent.parent?.id ? `${hijab ? "Hijab" : "Kain"} ${snap.ref.parent.parent.id}` : snap.id,
     };
   }
@@ -274,7 +318,8 @@
 
   function normalizeTransaksiKeuangan(snap: QueryDocumentSnapshot<DocumentData>): ActivityRow {
     const data = snap.data();
-    const tanggal = toDate(data.tanggal ?? data.createdAt ?? data.updatedAt);
+    // Waktu dicatat, bukan tanggal transaksi: transaksi bisa dicatat mundur.
+    const tanggal = toDate(data.createdAt);
     const user = makeUserName(data, ["dibuat_oleh_uid"], ["dibuat_oleh_nama"]);
     return {
       id: rowId("transaksi_keuangan", snap),
@@ -344,12 +389,28 @@
     };
   }
 
+  /** Hanya batch yang disebut di daftar; Firestore membatasi 30 id per query. */
+  async function bacaBatch(ids: string[]) {
+    const potongan = Array.from({ length: Math.ceil(ids.length / 30) }, (_, i) => ids.slice(i * 30, (i + 1) * 30));
+    const snaps = await Promise.all(
+      potongan.map((id) => getDocs(query(collection(db, "batch_produksi"), where(documentId(), "in", id)))),
+    );
+    return snaps.flatMap((snap) => snap.docs);
+  }
+
   /** Ganti ID dokumen dan UID dengan ID batch / nama yang bisa dibaca orang. */
   async function bacaNama(rows: ActivityRow[]): Promise<ActivityRow[]> {
-    const [batchSnap, kainSnap, userSnap, rejectSnap, hijabSnap] = await Promise.all(
-      ["batch_produksi", "stok_kain", "users", "reject_items", "stok_hijab"].map((nama) => getDocs(collection(db, nama))),
+    const [kainSnap, userSnap, rejectSnap, hijabSnap] = await Promise.all(
+      ["stok_kain", "users", "reject_items", "stok_hijab"].map((nama) => liveDocs(collection(db, nama))),
     );
-    const batch = new Map(batchSnap.docs.map((d) => [d.id, kodeBatch({ id: d.id, ...d.data() } as BatchProduksi)]));
+    const batchIds = new Set<string>(rejectSnap.docs.map((d) => d.data().batch_id).filter(Boolean));
+    for (const row of rows) {
+      if (row.reference.startsWith("Batch ")) batchIds.add(row.reference.slice(6));
+      if (row.batchId) batchIds.add(row.batchId);
+    }
+    const batchDocs = await bacaBatch([...batchIds]);
+    const batch = new Map(batchDocs.map((d) => [d.id, kodeBatch({ id: d.id, ...d.data() } as BatchProduksi)]));
+    const pembuat = new Map(batchDocs.map((d) => [d.id, String(d.data().dibuat_oleh ?? "")]));
     const kain = new Map(kainSnap.docs.map((d) => [d.id, [d.data().nama_kain, d.data().nama_warna].filter(Boolean).join(" ")]));
     const user = new Map(userSnap.docs.map((d) => [d.id, String(d.data().name ?? "")]));
     const email = new Map(userSnap.docs.map((d) => [String(d.data().email ?? ""), String(d.data().name ?? "")]));
@@ -366,57 +427,57 @@
         :
           // Penanda internal (mis. stok_kain:<id>) juga disembunyikan.
           /^((stok_kain|stok_hijab|tutup_buku):)?[A-Za-z0-9]{20}$/.test(row.reference) ? "" : row.reference;
+      const pembuatUid = row.batchId ? pembuat.get(row.batchId) : undefined;
+      const pelaku = pembuatUid || row.userName;
       return {
         ...row,
         reference,
-        userName: user.get(row.userName) || email.get(row.userName) || row.userName,
+        userUid: pembuatUid || row.userUid,
+        userName: user.get(pelaku) || email.get(pelaku) || row.userName,
       };
     });
   }
 
-  async function readRows(): Promise<ActivityRow[]> {
-    const [
-      prosesSnap,
-      stokJadiSnap,
-      stokKainHistorySnap,
-      barangKeluarSnap,
-      keuanganSnap,
-      gajiSnap,
-      rejectSnap,
-      rejectResolutionSnap,
-    ] = await Promise.all([
-      getDocs(dateQuery(collectionGroup(db, "riwayat_proses"), "timestamp")),
-      getDocs(dateQuery(collection(db, "riwayat_barang_jadi"), "timestamp")),
-      getDocs(dateQuery(collectionGroup(db, "riwayat"), "timestamp")),
-      getDocs(dateQuery(collection(db, "barang_keluar"), "tanggal_keluar")),
-      getDocs(dateQuery(collection(db, "transaksi_keuangan"), "tanggal")),
-      getDocs(dateQuery(collection(db, "pembayaran_gaji"), "created_at")),
-      getDocs(dateQuery(collection(db, "reject_items"), "createdAt")),
-      getDocs(dateQuery(collectionGroup(db, "riwayat_resolusi"), "timestamp")),
-    ]);
-
-    return [
-      ...prosesSnap.docs.map(normalizeRiwayatProses),
-      ...stokJadiSnap.docs.map(normalizeRiwayatBarangJadi),
-      ...stokKainHistorySnap.docs.map(normalizeStokKainHistory),
-      ...barangKeluarSnap.docs.map(normalizeBarangKeluar),
-      ...keuanganSnap.docs.map(normalizeTransaksiKeuangan),
-      ...gajiSnap.docs.map(normalizePembayaranGaji),
-      ...rejectSnap.docs.map(normalizeReject),
-      ...rejectResolutionSnap.docs.map(normalizeRejectResolution),
-    ].sort((a, b) => b.timeMs - a.timeMs);
+  async function readRows(): Promise<{ rows: ActivityRow[]; terpotong: boolean }> {
+    const sumber: Array<[Query<DocumentData>, string, (snap: QueryDocumentSnapshot<DocumentData>) => ActivityRow]> = [
+      [collectionGroup(db, "riwayat_proses"), "timestamp", normalizeRiwayatProses],
+      [collection(db, "pekerjaan_steam"), "timestamp", normalizePekerjaanSteam],
+      [collection(db, "riwayat_barang_jadi"), "timestamp", normalizeRiwayatBarangJadi],
+      [collectionGroup(db, "riwayat"), "timestamp", normalizeStokKainHistory],
+      [collection(db, "barang_keluar"), "tanggal_keluar", normalizeBarangKeluar],
+      [collection(db, "transaksi_keuangan"), "createdAt", normalizeTransaksiKeuangan],
+      [collection(db, "pembayaran_gaji"), "created_at", normalizePembayaranGaji],
+      [collection(db, "reject_items"), "createdAt", normalizeReject],
+      [collectionGroup(db, "riwayat_resolusi"), "timestamp", normalizeRejectResolution],
+    ];
+    const snaps = await Promise.all(sumber.map(([base, field]) => bacaSumber(base, field)));
+    return {
+      rows: snaps.flatMap((snap, i) => snap.docs.map(sumber[i][2])).sort((a, b) => b.timeMs - a.timeMs),
+      terpotong: snaps.some((snap) => snap.size >= BATAS_PER_SUMBER),
+    };
   }
 
   async function load() {
+    // Ganti periode cepat-cepat: hasil muatan lama tidak boleh menimpa yang baru.
+    const ke = ++muatanKe;
     loading = true;
     errorMsg = null;
     try {
-      allRows = await bacaNama(await readRows());
+      const hasil = await readRows();
+      const rows = await bacaNama(hasil.rows);
+      if (ke !== muatanKe) return;
+      allRows = rows;
+      terpotong = hasil.terpotong;
     } catch (e: any) {
-      errorMsg = e?.message ?? "Gagal memuat aktivitas akun.";
+      if (ke === muatanKe) errorMsg = e?.message ?? "Gagal memuat aktivitas akun.";
     } finally {
-      loading = false;
+      if (ke === muatanKe) loading = false;
     }
+  }
+
+  function refresh() {
+    segarkan();
+    load();
   }
 
   const rowsInPeriod = $derived(allRows.filter((row) => inRange(row.tanggal)));
@@ -476,7 +537,7 @@
       const counts = await Promise.all([
         deleteDocsByQuery(getDocs(collection(db, "riwayat_barang_jadi"))),
         deleteDocsByQuery(getDocs(collectionGroup(db, "riwayat"))),
-        deleteDocsByQuery(getDocs(collectionGroup(db, "riwayat_resolusi"))),
+        // riwayat_proses dan riwayat_resolusi tidak dihapus: upah dihitung dari keduanya.
       ]);
       flushMsg = `Flush selesai. ${counts.reduce((sum, n) => sum + n, 0)} log aktivitas dihapus. Data transaksi bisnis tetap aman.`;
       flushPassword = "";
@@ -555,8 +616,12 @@
     activityPage = 1;
   });
 
+  // Teks, bukan objek: PeriodSelector mengirim objek baru untuk periode yang sama.
+  const kunciPeriode = $derived(dateRange ? `${dateRange.start.getTime()}-${dateRange.end.getTime()}` : "semua");
+
   $effect(() => {
-    load();
+    kunciPeriode;
+    untrack(load);
   });
 </script>
 
@@ -571,7 +636,7 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <PeriodSelector bind:dateRange defaultPeriod="hari_ini" />
-      <Button variant="outline" onclick={load} disabled={loading}>
+      <Button variant="outline" onclick={refresh} disabled={loading}>
         <RefreshCwIcon class="h-4 w-4" />
         Refresh
       </Button>
@@ -584,6 +649,11 @@
 
   {#if errorMsg}
     <div class="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMsg}</div>
+  {/if}
+  {#if terpotong}
+    <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      Periode ini terlalu banyak datanya. Yang tampil hanya {BATAS_PER_SUMBER.toLocaleString("id-ID")} catatan terbaru dari tiap jenis. Pilih periode lebih pendek untuk melihat lengkap.
+    </div>
   {/if}
   {#if flushMsg}
     <div class="rounded-lg border border-green-100 bg-green-50 px-4 py-3 text-sm text-green-700">{flushMsg}</div>
@@ -735,7 +805,7 @@
       <div class="max-w-2xl">
         <h2 class="font-semibold text-red-900">Flush Aktivitas</h2>
         <p class="mt-1 text-sm text-red-700">
-          Menghapus log stok barang jadi, stok kain, stok hijab, dan resolusi reject. Riwayat proses produksi tidak dihapus karena dipakai menghitung gaji. Data inti seperti barang keluar, transaksi keuangan, pembayaran gaji, stok, model, dan akun juga tidak dihapus.
+          Menghapus log stok barang jadi, stok kain, dan stok hijab. Riwayat proses produksi dan perbaikan reject tidak dihapus karena dipakai menghitung gaji. Data inti seperti barang keluar, transaksi keuangan, pembayaran gaji, stok, model, dan akun juga tidak dihapus.
         </p>
       </div>
       <div class="grid gap-2 sm:min-w-[360px]">

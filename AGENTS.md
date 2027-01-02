@@ -78,7 +78,7 @@ Modul di `(dashboard)`:
 | Penjualan | `/penjualan`, `/penjualan/order`, `/penjualan/pengaturan` (kanal & biaya admin) |
 | Keuangan | `/keuangan`, `/keuangan/budget` (budget hanya owner/developer) |
 | Laporan | `/laporan`, `/laporan/gaji`, `/laporan/aktivitas` |
-| Pengaturan | `/pengaturan/{profil,tampilan,bahasa,notifikasi,integrasi,flushing}` — `flushing` hanya owner/developer; `notifikasi` & `integrasi` masih simulasi/dummy |
+| Pengaturan | `/pengaturan/{profil,tampilan,bahasa,notifikasi,integrasi,flushing}` — `flushing` hanya owner/developer; `integrasi` masih simulasi/dummy; notifikasi web hanya jalan selama aplikasi terbuka (`firebase/notifikasi.ts`, lonceng di header) |
 
 Sidebar (`app-sidebar.svelte`) menyaring submenu Produksi per role.
 
